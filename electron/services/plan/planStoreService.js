@@ -15,6 +15,7 @@ const {
   backfillPlan,
   setCyclePrice
 } = require('./planCycleService');
+const { validPlanIdShape } = require('./planCatalogService');
 const LEDGER_KEY = 'planLedgerV1';
 const EARLIEST_TIMEOUT_MS = 2_000;
 const emptyPlan = () => ({
@@ -27,7 +28,8 @@ const unknownMetadata = () => ({
   suggestedPrice: null,
   suggestedBillingDay: null
 });
-const validPlanId = id => id === 'claude' || id === 'codex';
+// 3.0.0 起套餐可以自己加：升级前的 claude / codex 加上新建的 p- 开头 id
+const validPlanId = id => validPlanIdShape(id);
 function checkPlan(p) {
   if (!p || !Array.isArray(p.cycles) || !Number.isInteger(p.version) || p.version < 0 || typeof p.stopped !== 'boolean') throw Error('INVALID_LEDGER');
   if (p.cycles.length) validateDraft(p);
@@ -68,7 +70,8 @@ function createPlanStoreService({
     };
     const ledger = structuredClone(stored);
     if (!ledger || ledger.schemaVersion !== 1 || !ledger.plans || Object.keys(ledger.plans).some(id => !validPlanId(id)) || ledger.operations !== undefined && !Array.isArray(ledger.operations)) throw Error('INVALID_LEDGER');
-    for (const id of ['claude', 'codex']) checkPlan(ledger.plans[id]);
+    for (const id of ['claude', 'codex']) ledger.plans[id] ??= emptyPlan();
+    for (const id of Object.keys(ledger.plans)) checkPlan(ledger.plans[id]);
     ledger.operations ??= [];
     if (ledger.operations.some(o => !o || !validPlanId(o.planId) || typeof o.operationId !== 'string' || !o.operationId || o.operationId.length > 200 || typeof o.kind !== 'string')) throw Error('INVALID_LEDGER');
     return ledger;
@@ -89,7 +92,8 @@ function createPlanStoreService({
     return serialize(async () => {
       const ledger = load();
       if (!validPlanId(id)) throw Error('INVALID_PLAN');
-      const p = ledger.plans[id];
+      // 新加的套餐第一次读写时账本里还没有它
+      const p = ledger.plans[id] ?? emptyPlan();
       const instant = new Date(nowFn());
       const cutoff = instant.toISOString();
       const today = beijingDate(instant);

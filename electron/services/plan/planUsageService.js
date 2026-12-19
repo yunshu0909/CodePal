@@ -52,9 +52,13 @@ function getEffectivePricing(packaged = pricingRegistrySpec.packaged || pricingR
   return snapshot;
 }
 const safeToken = n => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
-/** @param {'claude'|'codex'} planId CLI source. @param {Array<object>} records Safe token records. @param {object} pricing Frozen snapshot. @returns {Promise<object>} Known subtotal, model costs and excluded diagnostics. */
-async function aggregatePlanCosts(planId, records, pricing) {
-  if (planId !== 'claude' && planId !== 'codex') throw Error('INVALID_PLAN');
+/**
+ * @param {string} planId Plan id. @param {Array<object>} records Safe token records. @param {object} pricing Frozen snapshot.
+ * @param {{routed?: boolean}} [options] routed：记录已按渠道规则归好（3.0.0），不再按来源和厂商筛
+ * @returns {Promise<object>} Known subtotal, model costs and excluded diagnostics.
+ */
+async function aggregatePlanCosts(planId, records, pricing, { routed = false } = {}) {
+  if (!routed && planId !== 'claude' && planId !== 'codex') throw Error('INVALID_PLAN');
   const {
     normalizeClaudeModelName,
     normalizeModelKey,
@@ -64,7 +68,7 @@ async function aggregatePlanCosts(planId, records, pricing) {
   const merged = new Map(),
     excluded = new Map();
   for (const record of records || []) {
-    if (record.source && record.source !== planId) continue;
+    if (!routed && record.source && record.source !== planId) continue;
     const raw = typeof record.model === 'string' ? record.model : 'unknown';
     const normalized = normalizeClaudeModelName(raw);
     const canonical = resolveCanonicalName(normalized, pricing.aliases, keys);
@@ -77,7 +81,7 @@ async function aggregatePlanCosts(planId, records, pricing) {
     };
     const count = Object.values(tokens).reduce((s, n) => s + n, 0);
     if (!count) continue;
-    if (!(planId === 'claude' ? /^claude-[a-z0-9]/ : /^gpt-[a-z0-9]/).test(key)) {
+    if (!routed && !(planId === 'claude' ? /^claude-[a-z0-9]/ : /^gpt-[a-z0-9]/).test(key)) {
       const model = raw.slice(0, 200);
       const diagnostic = excluded.get(model) || {
         model,
@@ -147,7 +151,7 @@ function createPlanUsageQuery({
     const pricing = pricingFn();
     const usage = await daily.query(planId, snapshot.cycle, cutoff);
     if(usage.pending)return {version:snapshot.plan.version,cycleId:snapshot.cycle.id,pending:true,total:null,models:[],cutoff:usage.cutoff||cutoff.toISOString(),dataRevision:usage.revision};
-    const costs = await aggregatePlanCosts(planId, usage.records, pricing);
+    const costs = await aggregatePlanCosts(planId, usage.records, pricing, { routed: usage.routed === true });
     let earliest = null;
     try {
       earliest = await earliestFn(planId);
@@ -162,11 +166,55 @@ function createPlanUsageQuery({
       cutoff: usage.cutoff || cutoff.toISOString(),
       dataRevision: usage.revision,
       missingSource: usage.missingSource,
-      metrics: usage.metrics
+      metrics: usage.metrics,
+      // 价格表统一是美元；人民币套餐在界面上按这个汇率换算
+      exchangeRate: Number.isFinite(pricing.exchangeRate) && pricing.exchangeRate > 0 ? pricing.exchangeRate : null
+    };
+  };
+}
+/**
+ * 「按量 / 未归套餐」和「待确认」：一段日期里没归到任何套餐、或分不清归哪个的用量，按渠道列出折合费用。
+ * @param {object} deps statistics（getRangeRecords）、catalog（list）、pricingFn
+ * @returns {Function} ({start, end}) => Promise<object>
+ */
+function createUnassignedQuery({ statistics, catalog, pricingFn = getEffectivePricing }) {
+  const { routeRecords } = require('./planRouting');
+  return async ({ start, end }) => {
+    const range = await statistics.getRangeRecords(start, end);
+    const plans = catalog.list().plans;
+    const routed = routeRecords(range.records, plans);
+    const pricing = pricingFn();
+    const group = async records => {
+      const byChannel = new Map();
+      for (const record of records) {
+        const list = byChannel.get(record.channel) || [];
+        list.push(record);
+        byChannel.set(record.channel, list);
+      }
+      const rows = [];
+      for (const [channel, list] of byChannel) {
+        const costs = await aggregatePlanCosts('routed', list, pricing, { routed: true });
+        const tokens = list.reduce((sum, r) => sum + safeToken(r.input) + safeToken(r.output) + safeToken(r.cacheRead) + safeToken(r.cacheCreate), 0);
+        if (!tokens) continue;
+        const [source, provider] = channel.split(':');
+        rows.push({ channel, source, provider, tokens, total: costs.total, models: costs.models, missingCount: costs.missingCount });
+      }
+      return rows.sort((a, b) => b.tokens - a.tokens || a.channel.localeCompare(b.channel));
+    };
+    return {
+      unassigned: await group(routed.unassigned),
+      ambiguous: await group(routed.ambiguous),
+      failedSources: range.failedSources,
+      legacyDays: range.legacyDays.length,
+      pending: range.pending,
+      cutoff: range.cutoff,
+      dataRevision: range.revision,
+      exchangeRate: Number.isFinite(pricing.exchangeRate) && pricing.exchangeRate > 0 ? pricing.exchangeRate : null
     };
   };
 }
 module.exports = {
+  createUnassignedQuery,
   priceAt,
   getEffectivePricing,
   aggregatePlanCosts,

@@ -45,13 +45,49 @@ function validPrice(kind, p) {
 }
 /** @param {unknown} key Legacy generic store argument. @returns {boolean} Reject direct Plan ledger/cache access through generic store writes. */
 function isReservedPlanKey(key) {
-  return typeof key !== 'string' || ['planLedgerV1', 'planDailySummaryV1', 'planPriceOverridesV1'].some(name => key === name || key.startsWith(name + '.') || key.startsWith(name + '['));
+  return typeof key !== 'string' || ['planLedgerV1', 'planDailySummaryV1', 'planPriceOverridesV1', 'planCatalogV1'].some(name => key === name || key.startsWith(name + '.') || key.startsWith(name + '['));
+}
+const validDay = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
+const catalogFields = {
+  'catalog-list': [],
+  'catalog-add': ['templateId', 'name', 'currency'],
+  'catalog-remove': ['planId'],
+  'catalog-update': ['planId', 'name', 'currency', 'routes'],
+  unassigned: ['start', 'end']
+};
+/** @param {string} kind @param {unknown} p @returns {boolean} 套餐清单 / 未归套餐通道的入参形状（细节校验在服务里） */
+function validCatalog(kind, p) {
+  if (kind === 'catalog-list') return p === undefined || (p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).length === 0);
+  if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).some(k => !catalogFields[kind].includes(k))) return false;
+  if (kind === 'catalog-add') return typeof p.templateId === 'string' && (p.name === undefined || typeof p.name === 'string') && (p.currency === undefined || typeof p.currency === 'string');
+  if (kind === 'catalog-remove') return validPlanId(p.planId);
+  if (kind === 'catalog-update') return validPlanId(p.planId) && (p.name === undefined || typeof p.name === 'string') && (p.currency === undefined || typeof p.currency === 'string') && (p.routes === undefined || Array.isArray(p.routes));
+  if (kind === 'unassigned') return validDay(p.start) && validDay(p.end) && p.start < p.end;
+  return false;
 }
 /** @param {object} deps Electron ipcMain and trusted service. @returns {void} Register plan and price handlers. */
 function registerPlanHandlers({
   ipcMain,
   service
 }) {
+  if (service.catalog) {
+    for (const kind of Object.keys(catalogFields)) {
+      ipcMain.handle('plan-' + kind, async (_event, p) => {
+        if (!validCatalog(kind, p)) return { success: false, error: 'INVALID_INPUT' };
+        try {
+          let data;
+          if (kind === 'catalog-list') data = { ...service.catalog.list(), templates: service.catalog.templates() };
+          else if (kind === 'catalog-add') data = await service.catalog.add({ templateId: p.templateId, name: p.name, currency: p.currency });
+          else if (kind === 'catalog-remove') data = await service.catalog.remove(p.planId);
+          else if (kind === 'catalog-update') data = await service.catalog.update(p.planId, { name: p.name, currency: p.currency, routes: p.routes });
+          else data = await service.unassigned({ start: p.start, end: p.end });
+          return { success: true, data };
+        } catch {
+          return { success: false, error: `PLAN_${kind.toUpperCase().replace(/-/g, '_')}_FAILED` };
+        }
+      });
+    }
+  }
   for (const kind of Object.keys(fields)) {
     ipcMain.handle('plan-' + kind, async (_event, p) => {
       if (!valid(kind, p)) return {

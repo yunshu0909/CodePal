@@ -619,6 +619,54 @@ function createSharedUsageStatistics({
       },
     }
   }
+  /**
+   * 一段日期里所有来源的明细（套餐归属用）。每条带 source；同时报出哪些来源失败、哪些天只有旧总数。
+   * @param {string} start 含 @param {string} end 不含
+   * @returns {Promise<object>}
+   */
+  async function getRangeRecords(start, end) {
+    await initialize()
+    const cutoff = new Date(dataCutoff || nowFn())
+    if (!validDay(start) || !validDay(end) || end <= start) throw Error('INVALID_RANGE')
+    if (midnight(start) >= cutoff)
+      return { records: [], pending: true, failedSources: [], legacyDays: [], presentSources: [], cutoff: cutoff.toISOString(), revision }
+    const before = scans,
+      started = performance.now(),
+      keys = await ensureRange(start, end, { cutoff })
+    const publishedCutoff = new Date(dataCutoff || cutoff)
+    const limit = Math.min(publishedCutoff.getTime(), midnight(end).getTime())
+    const today = dayKey(nowFn())
+    const records = [],
+      failed = new Set(),
+      present = new Set(),
+      legacyDays = []
+    let pending = false
+    for (const key of keys) {
+      demand.set(key, nowFn().getTime())
+      const e = days.get(key)
+      if (!e) continue
+      if (e.legacy) legacyDays.push(key)
+      for (const id of sourceIds) {
+        const src = e.sources[id]
+        if (!src) continue
+        if (src.status === 'failed') failed.add(id)
+        if (src.status !== 'missing') present.add(id)
+        if (key < today && !src.complete && src.status !== 'failed') pending = true
+        if (src.status !== 'ready') continue
+        for (const r of src.records) if (Date.parse(r.timestamp) < limit) records.push({ ...r, source: id })
+      }
+    }
+    return {
+      records,
+      pending,
+      failedSources: [...failed],
+      legacyDays,
+      presentSources: [...present],
+      cutoff: publishedCutoff.toISOString(),
+      revision,
+      metrics: { scans: scans - before, cacheHits: scans === before ? keys.length : 0, records: records.length, elapsedMs: performance.now() - started },
+    }
+  }
   async function readLegacyDay(key, { ensure = false } = {}) {
     if (!validDay(key)) throw Error('INVALID_DAY')
     if (ensure || background) await ensureRange(key, nextDay(key))
@@ -705,6 +753,7 @@ function createSharedUsageStatistics({
     ensureRange,
     getCalendar,
     getPlanTokens,
+    getRangeRecords,
     getTodayAggregates,
     getEarliestDate: discover,
     getSourceEarliestDate,
@@ -736,4 +785,4 @@ function createSharedUsageStatistics({
     },
   }
 }
-module.exports = { createSharedUsageStatistics, createStatisticsStorage, SCHEMA, SEMANTICS, dayKey, nextDay }
+module.exports = { createSharedUsageStatistics, createStatisticsStorage, SCHEMA, SEMANTICS, SOURCES, dayKey, nextDay }

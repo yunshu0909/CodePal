@@ -52,7 +52,8 @@ const { createPlanDailySummaryService } = require('./services/plan/planDailySumm
 const { createSharedUsageStatistics } = require('./services/sharedUsageStatistics')
 const { createUsageStatisticsScheduler } = require('./services/usageStatisticsScheduler')
 const { configureSharedStatistics } = require('./services/dailySummaryService')
-const { createPlanUsageQuery, getEffectivePricing } = require('./services/plan/planUsageService')
+const { createPlanUsageQuery, createUnassignedQuery, getEffectivePricing } = require('./services/plan/planUsageService')
+const { createPlanCatalogService } = require('./services/plan/planCatalogService')
 const { createPlanPriceOverrideService } = require('./services/plan/planPriceOverrideService')
 const { readPlanMetadata } = require('./services/plan/planMetadataService')
 const {
@@ -73,11 +74,14 @@ const store = new Store()
 const planLedger = createPlanStoreService({ store, metadataFn: readPlanMetadata, earliestFn: id => usageStatistics.getSourceEarliestDate(id) })
 const usageStatistics = createSharedUsageStatistics()
 configureSharedStatistics(usageStatistics)
-const planDaily = createPlanDailySummaryService({ statistics: usageStatistics })
+// 套餐清单（3.0.0）：有哪些套餐、按哪些渠道归用量
+const planCatalog = createPlanCatalogService({ store })
+const planDaily = createPlanDailySummaryService({ statistics: usageStatistics, catalog: planCatalog })
 const planPriceOverrides = createPlanPriceOverrideService({ store })
 const planPricing = () => getEffectivePricing(undefined, undefined, planPriceOverrides.list())
 const planService = {
   ...planLedger,
+  catalog: planCatalog,
   query: createPlanUsageQuery({ ledger: planLedger, daily: planDaily, pricingFn: planPricing, earliestFn: id => usageStatistics.getSourceEarliestDate(id) }),
   // 一键刷新：拉云端价格并立即生效；found 按刷新后的有效价格（含自填）判断
   refreshPrice: async model => {
@@ -88,10 +92,11 @@ const planService = {
   setLocalPrice: async (model, prices) => { planPriceOverrides.set(model, prices); return {} },
   clearLocalPrice: async model => { planPriceOverrides.clear(model); return {} },
 }
+planService.unassigned = createUnassignedQuery({ statistics: usageStatistics, catalog: planCatalog, pricingFn: planPricing })
 registerPlanHandlers({ ipcMain, service: planService })
 const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistics,getCycles:async()=>{
   const cycles=[]
-  for(const id of ['claude','codex']){const result=await planLedger.readLedger(id);const cycle=result.plan.cycles.at(-1);if(cycle)cycles.push(cycle)}
+  for(const {id} of planCatalog.list().plans){try{const result=await planLedger.readLedger(id);const cycle=result.plan.cycles.at(-1);if(cycle)cycles.push(cycle)}catch{/* 一张卡读不了不挡别的卡预热 */}}
   return cycles
 },onError:()=>console.warn('[usage-statistics] background update failed')})
 usageStatistics.subscribe(snapshot=>{

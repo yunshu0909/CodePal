@@ -24,6 +24,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshPlanPrice: (payload) => ipcRenderer.invoke('plan-price-refresh', payload),
   setPlanLocalPrice: (payload) => ipcRenderer.invoke('plan-price-set-local', payload),
   clearPlanLocalPrice: (payload) => ipcRenderer.invoke('plan-price-clear-local', payload),
+  // 3.0.0 套餐清单：列出 / 添加 / 移走 / 改名改币种改渠道；未归套餐和待确认的用量
+  listPlanCatalog: () => ipcRenderer.invoke('plan-catalog-list'),
+  addPlan: (payload) => ipcRenderer.invoke('plan-catalog-add', payload),
+  removePlan: (payload) => ipcRenderer.invoke('plan-catalog-remove', payload),
+  updatePlan: (payload) => ipcRenderer.invoke('plan-catalog-update', payload),
+  queryUnassignedUsage: (payload) => ipcRenderer.invoke('plan-unassigned', payload),
   // Legacy store APIs (for backward compatibility)
 
   /**
