@@ -8,9 +8,8 @@
  * @module electron/main
  */
 
-const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor, net, Notification } = require('electron')
+const { app, BrowserWindow, ipcMain, shell } = require('electron')
 const path = require('path')
-const fs = require('fs/promises')
 const Store = require('electron-store').default
 const os = require('os')
 const dotenv = require('dotenv')
@@ -46,12 +45,6 @@ const { registerAppUpdateHandlers } = require('./handlers/registerAppUpdateHandl
 const { registerUsageAggregationHandlers } = require('./handlers/registerUsageAggregationHandlers')
 const { setDshIsolatedRunner } = require('./services/usageLogScanService')
 const { createDshWorkerRunner } = require('./services/dshUsageWorkerClient')
-const { registerSkillUsageHandlers } = require('./handlers/registerSkillUsageHandlers')
-const { registerSkillControlHandlers } = require('./handlers/registerSkillControlHandlers')
-const { whenLastViewIdle } = require('./modules/skills/lastViewStore')
-const { registerProjectInitHandlers } = require('./handlers/registerProjectInitHandlers')
-const { registerPermissionModeHandlers } = require('./handlers/permissionModeHandlers')
-const { registerModelConfigHandlers } = require('./handlers/modelConfigHandlers')
 const { registerPricingRegistryHandlers } = require('./handlers/registerPricingRegistryHandlers')
 const { registerPlanHandlers, isReservedPlanKey } = require('./ipc/registerPlanHandlers')
 const { createPlanStoreService } = require('./services/plan/planStoreService')
@@ -69,35 +62,17 @@ const {
 } = require('./services/remoteConfigLoader')
 const { modelRegistrySpec } = require('./services/registries/modelRegistry')
 const { pricingRegistrySpec } = require('./services/registries/pricingRegistry')
-const { registerClaudeUsageStatusHandlers } = require('./handlers/registerClaudeUsageStatusHandlers')
-const { registerNetworkDiagnosticsHandlers } = require('./handlers/registerNetworkDiagnosticsHandlers')
-const { registerSessionBrowserHandlers } = require('./handlers/registerSessionBrowserHandlers')
-const { registerSessionResumeHandlers } = require('./handlers/registerSessionResumeHandlers')
-const { registerDocBrowserHandlers } = require('./handlers/registerDocBrowserHandlers')
-const { registerSessionStatusHandlers } = require('./handlers/registerSessionStatusHandlers')
-const { registerModelsHandlers } = require('./modules/models/ipc')
-const { registerDevPluginHandlers } = require('./modules/devPlugin/ipc')
-const { registerClaudeEnvironmentHandlers } = require('./modules/claudeEnvironment/ipc')
-const { initDocBrowserStore } = require('./services/docBrowserService')
-const { initializeIpMonitor, setIpMonitorFastMode, stopIpMonitor } = require('./services/networkDiagnosticsService')
-const { createEgressNotifier, withNetworkStyle } = require('./services/egressNotifier')
-const { createNavigationBridge } = require('./services/appNavigation')
 const { attachNavigationGuard, registerNavigationGuardHandlers } = require('./services/navigationGuardService')
 const genericFileGuards = require('./services/genericFileGuards')
 const { runLegacyProviderRegistryCleanup } = require('./services/legacyMcpCleanup')
 const { createShutdownRegistry } = require('./services/appLifecycle')
-const { configureFootprint } = require('./services/footprintRegistry')
 const { drainConfigQueue } = require('./services/codexConfigOwner')
 
 const store = new Store()
-// 会话状态监听（启动后赋值，退出时停）
-let sessionStatus = null
 // usageStatistics 在下方创建；earliestFn 只在读取账本时才调用，届时已就绪
 const planLedger = createPlanStoreService({ store, metadataFn: readPlanMetadata, earliestFn: id => usageStatistics.getSourceEarliestDate(id) })
 const usageStatistics = createSharedUsageStatistics()
 configureSharedStatistics(usageStatistics)
-// 足迹清单落在 electron-store：记录 CodePal 装进别的工具里的钩子、脚本等
-configureFootprint(store)
 const planDaily = createPlanDailySummaryService({ statistics: usageStatistics })
 const planPriceOverrides = createPlanPriceOverrideService({ store })
 const planPricing = () => getEffectivePricing(undefined, undefined, planPriceOverrides.list())
@@ -123,9 +98,6 @@ usageStatistics.subscribe(snapshot=>{
   for(const window of BrowserWindow.getAllWindows()){if(!window.isDestroyed()){try{window.webContents.send('usage-statistics:changed',snapshot)}catch{/* Window may close during a batch. */}}}
 })
 
-// 初始化文档查阅服务的 store 引用
-initDocBrowserStore(store)
-
 // 防止 EPIPE 错误导致崩溃（开发环境管道断开时）
 process.stdout.on('error', (err) => {
   if (err.code === 'EPIPE') return
@@ -137,21 +109,6 @@ process.stderr.on('error', (err) => {
 })
 
 let mainWindow
-// 主进程要求页面切模块（点系统通知后切到网络诊断）；窗口不在时新建并留待页面领取
-const navigationBridge = createNavigationBridge({
-  getWindow: () => mainWindow,
-  createWindow: () => createWindow(),
-  app,
-})
-const environmentNotifier = createEgressNotifier({
-  NotificationClass: Notification,
-  onClick: () => navigationBridge.requestNavigate('claudeEnvironment'),
-})
-const claudeEnvironment = registerClaudeEnvironmentHandlers({
-  ipcMain, store, getWindow: () => mainWindow,
-  notify: notification => environmentNotifier.notify(withNetworkStyle(notification, path.join(__dirname, 'assets', 'notify'))),
-})
-
 /**
  * 创建主窗口
  * @returns {BrowserWindow} 创建的窗口实例
@@ -167,11 +124,11 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
-    titleBarStyle: 'hiddenInset',
-    // 红绿灯放进侧栏顶部 52 高那一行的正中，和新样式页面的工具栏同一行
-    trafficLightPosition: { x: 14, y: 20 },
-    // 侧栏透出系统毛玻璃；渲染层 body / .app / 侧栏背景都是透明的
-    vibrancy: 'under-window',
+    // macOS：红绿灯放进侧栏顶部 52 高那一行的正中，侧栏透出系统毛玻璃。
+    // Windows / Linux 没有红绿灯，隐藏标题栏会连最小化、关闭按钮一起没了，所以用系统自带标题栏。
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 20 }, vibrancy: 'under-window' }
+      : {}),
   })
 
   // 全局导航防护：窗口永不离开应用页面，安全外链转系统浏览器
@@ -182,11 +139,7 @@ function createWindow() {
     appEntryPath: path.join(__dirname, '../dist/index.html'),
   })
 
-  // macOS 关闭最后窗口后主进程仍存活；不能只依赖 renderer cleanup 降频。
-  // 窗口销毁时强制切回后台 60 秒，但不改变用户的持续监控开关。
   mainWindow.on('closed', () => {
-    setIpMonitorFastMode(false)
-    claudeEnvironment.setForeground(false)
     mainWindow = null
   })
 
@@ -258,25 +211,6 @@ app.whenReady().then(async () => {
     console.warn('[app-update] startup check failed:', error?.message || error)
   })
 
-  // 恢复用户明确选择的持续监控；默认关闭时不会发起公网 IP 请求。
-  // IP 变了 / 连续测不到时发系统通知，点通知恢复或新建窗口并切到网络诊断。
-  const egressNotifier = createEgressNotifier({
-    NotificationClass: Notification,
-    onClick: () => navigationBridge.requestNavigate('network'),
-  })
-  // 通知补上右边小图和提示音，和会话状态通知一个样子
-  const notifyIconDir = path.join(__dirname, 'assets', 'notify')
-  initializeIpMonitor({ store, getWindow: () => mainWindow, notify: (n) => egressNotifier.notify(withNetworkStyle(n, notifyIconDir)) })
-  claudeEnvironment.initialize().catch(() => console.warn('[claude-environment] initialization failed'))
-
-  // 会话状态（#41）：默认开着，启动时静默装好钩子并监听状态；完成 / 等你确认时发系统通知，点通知切到会话状态页
-  const sessionNotifier = createEgressNotifier({
-    NotificationClass: Notification,
-    onClick: () => navigationBridge.requestNavigate('session-status'),
-  })
-  sessionStatus = registerSessionStatusHandlers({ ipcMain, store, getWindow: () => mainWindow, notify: sessionNotifier.notify })
-  sessionStatus.start().catch((error) => console.warn('[session-status] start failed:', error?.message || error))
-
 })
 
 app.on('window-all-closed', () => {
@@ -288,15 +222,9 @@ app.on('window-all-closed', () => {
 // 退出前统一清理：各后台任务都在这里登记，整体最多等 3 秒，卡住的不阻塞退出
 const shutdownRegistry = createShutdownRegistry({ timeoutMs: 3000 })
 shutdownRegistry.register('usage-scheduler', () => usageScheduler.stop())
-shutdownRegistry.register('session-status', () => sessionStatus?.stop())
-shutdownRegistry.register('network-monitor', () => stopIpMonitor())
-shutdownRegistry.register('claude-environment', () => claudeEnvironment.dispose())
 shutdownRegistry.register('dsh-worker', () => dshRunner.dispose())
-shutdownRegistry.register('models-watcher', () => modelsHandlers.stop())
-// 正在写的 Codex 配置要等写完，不能写到一半被中断
+// 正在写的 Codex 配置（上面那次一次性清理）要等写完，不能写到一半被中断
 shutdownRegistry.register('codex-config-writes', () => drainConfigQueue())
-// #101 Skills「上次的列表和次数」：排队的缓存写完再退，下次开应用看到的是最后一次的
-shutdownRegistry.register('skills-last-view', () => whenLastViewIdle())
 
 let shutdownFinished = false
 let shutdownPromise = null
@@ -321,32 +249,6 @@ app.on('activate', () => {
     createWindow()
   }
 })
-
-/**
- * 将路径中的 ~ 展开为用户主目录
- * @param {string} filepath - 原始路径
- * @returns {string} 展开后的绝对路径
- */
-function expandHome(filepath) {
-  if (filepath.startsWith('~/')) {
-    return path.join(os.homedir(), filepath.slice(2))
-  }
-  return filepath
-}
-
-/**
- * 检查路径是否存在
- * @param {string} filepath - 要检查的路径
- * @returns {Promise<boolean>} 是否存在
- */
-async function pathExists(filepath) {
-  try {
-    await fs.access(filepath)
-    return true
-  } catch {
-    return false
-  }
-}
 
 // IPC handlers for data persistence (legacy - for backward compatibility)
 
@@ -387,40 +289,6 @@ ipcMain.handle('delete-store', (event, key) => {
   return true
 })
 
-// 选文件夹（新建项目选位置用）
-
-/**
- * 打开文件夹选择对话框
- * @param {Electron.IpcMainInvokeEvent} event - IPC 事件
- * @returns {Promise<{success: boolean, path: string, canceled: boolean, error: string|null}>} 选择结果
- */
-ipcMain.handle('select-folder', async (event) => {
-  try {
-    const result = await dialog.showOpenDialog(mainWindow, {
-      properties: ['openDirectory'],
-      title: '选择文件夹',
-      buttonLabel: '选择'
-    })
-
-    if (result.canceled) {
-      return { success: true, path: null, canceled: true, error: null }
-    }
-
-    return { success: true, path: result.filePaths[0], canceled: false, error: null }
-  } catch (error) {
-    console.error('Error selecting folder:', error)
-    return { success: false, path: null, canceled: false, error: error.message }
-  }
-})
-
-/**
- * 注册新建项目相关 IPC handlers（模板目录由模块按 config/projectInitConfig 自己找）
- */
-registerProjectInitHandlers({
-  ipcMain,
-  expandHome,
-})
-
 // DSH 用量扫描放到独立进程：原生 zstd 解压在本机会因内存状态触发 SIGTRAP，
 // 隔离后子进程崩溃不影响主进程，只降级为本次窗口没有 DSH 数据。
 const dshRunner = createDshWorkerRunner({ homeDir: os.homedir() })
@@ -433,71 +301,8 @@ registerUsageAggregationHandlers({
   nowFn: () => new Date()
 })
 
-registerSkillUsageHandlers({
-  ipcMain,
-  pathExists,
-  homeDir: os.homedir(),
-})
-
-registerSkillControlHandlers({
-  ipcMain,
-  homeDir: os.homedir(),
-})
-
 /**
  * 注册外链导航防护 IPC handler（open-external-link）
  * 供应商配置 IPC 已断接线隔离（见 _disabled/api-config/），token 不再过渲染层
  */
 registerNavigationGuardHandlers({ ipcMain, shell })
-
-/**
- * 注册权限模式（启动模式）相关 IPC handlers
- */
-registerPermissionModeHandlers({
-  ipcMain,
-  pathExists,
-  expandHome,
-})
-
-/**
- * 注册 V0.16 模型配置与推理等级 IPC handlers
- */
-registerModelConfigHandlers({
-  ipcMain,
-  pathExists,
-})
-
-/**
- * 注册 Claude Code 会员额度状态相关 IPC handlers
- */
-registerClaudeUsageStatusHandlers({
-  ipcMain,
-  pathExists,
-})
-
-ipcMain.handle('app:consumePendingNavigation', () => navigationBridge.consumePending())
-
-registerNetworkDiagnosticsHandlers({
-  ipcMain,
-})
-
-registerSessionBrowserHandlers({
-  ipcMain,
-  app,
-})
-
-registerSessionResumeHandlers({
-  ipcMain,
-})
-
-registerDocBrowserHandlers({
-  ipcMain,
-  getMainWindow: () => mainWindow,
-})
-
-// 模型接入（#26）：各家模型以 Claude Code 为外壳被调用；监听调用结果推给页面
-const modelsHandlers = registerModelsHandlers({
-  ipcMain,
-  getMainWindow: () => mainWindow,
-})
-registerDevPluginHandlers({ ipcMain })

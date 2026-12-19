@@ -1,7 +1,7 @@
 {
   "name": "skill-manager",
   "version": "2.1.32",
-  "description": "管理和推送你的 Skills 到各个工具",
+  "description": "统计 AI 编程工具的 Token 用量和费用：Claude Code、Codex、agy、ZCode、Kimi Code、MiniMax Code、dsh",
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
@@ -15,15 +15,10 @@
     "dist:mac": "npm run clean:release && npm run build && electron-builder --mac --arm64",
     "dist:win": "npm run clean:release && npm run build && electron-builder --win nsis --x64",
     "preview": "vite preview",
-    "test": "npm run test:root && npm run test:v2 && npm run test:v21 && npm run test:safety && npm run test:statusline && npm run test:usage-model-cost && npm run test:dsh-usage && npm run test:session-status && npm run test:usage-calendar && npm run test:plan && npm run test:shared-usage && npm run test:network && npm run test:sessions && npm run test:models && npm run test:docs && npm run test:skills && npm run test:project-init && npm run test:reads && npm run test:devplugin",
+    "test": "npm run test:root && npm run test:safety && npm run test:usage-model-cost && npm run test:dsh-usage && npm run test:usage-calendar && npm run test:plan && npm run test:shared-usage && npm run test:harness && npm run test:models && npm run test:reads",
     "test:dsh-usage": "vitest run tests/dshZstdFrames.test.js tests/dshUsageRecords.test.js tests/dshUsageScan.test.js tests/dshUsageAggregation.test.js tests/dshPricing.test.js tests/dshIsolation.test.js",
-    "test:v2": "vitest run --root . tests/v2/skillControlService.test.js",
-    "test:statusline": "vitest run --config tests/statusLine/vitest.config.js",
-    "test:safety": "vitest run tests/safety/noTestingHooksInApp.test.js tests/safety/codexHooksFormat.test.js tests/safety/settingsWriteConsolidation.test.js tests/safety/navigationGuard.test.js tests/safety/openExternalHandler.test.js tests/safety/markdownLink.test.jsx tests/safety/hiddenMcpWrites.test.js tests/safety/genericFileGuards.test.js tests/safety/legacyMcpCleanup.test.js tests/safety/deadCode.test.js tests/safety/writeGateway.test.js",
-    "test:root": "vitest run tests/tempDir.test.js tests/testWiring.test.js tests/claudeUsageStreaming.test.js tests/usageSpanIndex.test.js tests/codexUsageNoTruncation.test.js tests/findEarliestLogDate.test.js tests/pricing-gpt56.test.js tests/claudeSettingsPage.test.jsx tests/claudeSettingsWiring.test.js tests/globalElements.test.jsx tests/brandShell.test.jsx tests/usageAggregationIntegrity.test.js tests/honestFailures.test.js tests/lifecycle/appShutdown.test.js tests/oneEngineCleanup.test.js",
-    "test:v21": "vitest run --root . tests/v21/pluginControlOffline.test.jsx",
-    "test:session-status": "vitest run tests/sessionStatusService.test.js tests/sessionStatusHook.test.js tests/sessionPromptFilter.test.js tests/sessionStatusMonitor.test.js tests/sessionStatusPage.test.jsx tests/codexHookTrust.test.js",
-    "test:project-init": "vitest run tests/projectInit --testTimeout=30000",
+    "test:safety": "vitest run tests/safety/navigationGuard.test.js tests/safety/openExternalHandler.test.js tests/safety/markdownLink.test.jsx tests/safety/hiddenMcpWrites.test.js tests/safety/genericFileGuards.test.js",
+    "test:root": "vitest run tests/tempDir.test.js tests/testWiring.test.js tests/claudeUsageStreaming.test.js tests/usageSpanIndex.test.js tests/codexUsageNoTruncation.test.js tests/findEarliestLogDate.test.js tests/pricing-gpt56.test.js tests/globalElements.test.jsx tests/brandShell.test.jsx tests/usageAggregationIntegrity.test.js tests/honestFailures.test.js",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
@@ -32,13 +27,9 @@
     "test:usage-calendar": "vitest run tests/calendarUtils.test.js tests/usageCalendarService.test.js tests/UsageMonitorPage.calendar.test.jsx tests/usageCalendarIsolation.test.jsx tests/usageCalendarStrict.test.js tests/usageCalendarEdges.test.jsx",
     "test:plan": "vitest run tests/plan",
     "test:shared-usage": "vitest run tests/sharedUsage",
-    "test:network": "vitest run tests/network",
-    "test:sessions": "vitest run tests/sessions",
     "test:models": "vitest run tests/models --testTimeout=20000",
-    "test:docs": "vitest run tests/docs",
-    "test:skills": "vitest run tests/skills",
     "test:reads": "vitest run tests/reads",
-    "test:devplugin": "vitest run tests/devPlugin"
+    "test:harness": "vitest run tests/harness --passWithNoTests"
   },
   "keywords": [
     "electron",
@@ -70,15 +61,12 @@
       }
     },
     "asarUnpack": [
-      "electron/modules/models/**",
-      "electron/modules/claudeEnvironment/**"
+      "electron/modules/models/**"
     ],
     "files": [
       "dist/**/*",
       "src/config/**/*.json",
       "electron/**/*",
-      "shared/**/*",
-      "templates/**/*",
       "!**/*.map",
       "!**/.provider-manifests.json",
       "!**/.provider-manifests.json.bak.*",

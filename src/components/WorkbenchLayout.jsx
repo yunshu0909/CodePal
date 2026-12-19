@@ -28,7 +28,7 @@ const isMac = () => typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.tes
  * 工作台布局组件
  * @param {Object} props
  * @param {React.ReactNode} props.children - 内容区域要渲染的子元素
- * @param {'skills'|'usage'|'claude-usage'|'project-init'|'permission'|'models'|'network'|'session-status'|'sessions'|'doc-browser'} props.activeModule - 当前激活的模块
+ * @param {'usage'|'claude-usage'} props.activeModule - 当前激活的模块
  * @param {function} props.onModuleChange - 模块切换回调函数
  * @param {object} [props.appUpdate] - 应用更新状态（hasUpdate / latestVersion / releaseNotes / checked / error）
  * @param {function} [props.onDownloadUpdate] - 「下载新版」：打开发布页
@@ -45,14 +45,9 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
 
   /**
    * 分组导航配置
-   * 按用途分五组（2026-09-19 用户定顺序；2026-10-15 加「开发流程」），新功能按每组的定义归组：
-   * - 用量账单：花了多少、值不值（token 用量、订阅费和回本）
-   * - 项目开发：写代码这件事本身（开项目、回看过程、查资料）
-   * - 技能中心：给 AI 工具装的能力（Skills）
-   * - 开发流程：开发插件与开发流程相关的页面（dev-workflow 插件管理）
-   * - 环境配置：让工具跑得起来、跑得顺的环境（Claude Code 设置、网络、以后的消息同步）
+   * 3.0.0 一期只留「用量账单」一组：用量监测、订阅管理（2026-12-19 老板定）
    * 图标见 sidebarIcons.js（按模块 ID 取）
-   * @type {Array<{label: string, items: Array<{id: string, label: string, beta?: boolean}>}>}
+   * @type {Array<{label: string, items: Array<{id: string, label: string, macOnly?: boolean}>}>}
    */
   const navGroups = [
     {
@@ -60,39 +55,6 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
       items: [
         { id: 'usage', label: '用量监测' },
         { id: 'claude-usage', label: '订阅管理' }
-      ]
-    },
-    {
-      label: '项目开发',
-      items: [
-        { id: 'project-init', label: '新建项目' },
-        { id: 'session-status', label: '会话状态' },
-        { id: 'sessions', label: '对话回顾' },
-        { id: 'doc-browser', label: '文档查阅' }
-      ]
-    },
-    {
-      label: '技能中心',
-      items: [
-        { id: 'skills', label: 'Skills 管理' }
-      ]
-    },
-    {
-      label: '开发流程',
-      items: [
-        { id: 'devPlugin', label: '插件管理' }
-      ]
-    },
-    {
-      label: '环境配置',
-      items: [
-        // 'api' 供应商切换模块已断接线隔离（v1.9.8），代码在 _disabled/api-config/，恢复步骤见其 README
-        { id: 'permission', label: 'Claude Code 设置' },
-        // 终端命令是 macOS 的 shell 脚本，只在 Mac 上显示（#26 范围只做 macOS）
-        { id: 'models', label: '模型接入', macOnly: true },
-        { id: 'modelHub', label: '模型汇总', macOnly: true },
-        { id: 'network', label: '网络诊断' },
-        { id: 'claudeEnvironment', label: '环境监测' }
       ]
     }
   ]

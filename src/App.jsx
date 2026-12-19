@@ -3,36 +3,22 @@
  *
  * 负责：
  * - 始终渲染 WorkbenchLayout（含侧边栏），按活跃模块渲染对应页面（只组装，不写业务）
- * - 管理活跃模块状态（Skills / 用量看板 / Claude 专属页等），记住上次停在哪一页
+ * - 管理活跃模块状态（3.0.0 起只有用量监测、订阅管理两页），记住上次停在哪一页
  * - 同步主进程的新版提醒状态
- *
- * Skills 的读取与写入都在 Skills 页自己的模块里（进页面时读、你点了才写）；
- * 旧的导入 / 推送后台任务已于 2026-10 退役（specs/v2.1.9-Skills只留一套引擎）。
  *
  * @module App
  */
 
 import React, { useState, useEffect } from 'react'
 import WorkbenchLayout from './components/WorkbenchLayout'
-import SkillsPage from './pages/skills/SkillsPage'
 import UsageMonitorModule from './components/UsageMonitorModule'
 import PlanManagementPage from './pages/PlanManagementPage'
-import ProjectInitPage from './pages/ProjectInitPage'
-import PermissionModePage from './pages/PermissionModePage'
-import NetworkDiagnosticsPage from './pages/NetworkDiagnosticsPage'
-import ClaudeEnvironmentPage from './features/claudeEnvironment/ClaudeEnvironmentPage'
-import ModelsPage from './features/models/ModelsPage'
-import ModelHubPage from './features/modelHub/ModelHubPage'
-import DevPluginPage from './features/devPlugin/DevPluginPage'
-import SessionBrowserPage from './pages/SessionBrowserPage'
-import DocBrowserPage from './pages/DocBrowserPage'
-import SessionStatusPage from './pages/SessionStatusPage'
 import { setPricingOverride } from './store/costCalculator'
-import useMainNavigation from './hooks/useMainNavigation'
 
 // 首次打开、或记住的页面已下线时进侧栏第一项（2026-09-19 用户定）
 const DEFAULT_ACTIVE_MODULE = 'usage'
-export const VALID_ACTIVE_MODULES = new Set(['skills', 'usage', 'claude-usage', 'project-init', 'permission', 'models', 'modelHub', 'network', 'claudeEnvironment', 'session-status', 'sessions', 'doc-browser', 'devPlugin'])
+// 3.0.0 一期只留用量监测和订阅管理；记住的其他页面一律回落到用量监测
+export const VALID_ACTIVE_MODULES = new Set(['usage', 'claude-usage'])
 const INITIAL_APP_UPDATE_STATE = Object.freeze({
   checked: false,
   checking: false,
@@ -47,13 +33,10 @@ const INITIAL_APP_UPDATE_STATE = Object.freeze({
 
 /**
  * 读取上次访问的模块，并过滤已下线模块
- * @returns {'skills'|'usage'|'claude-usage'|'project-init'|'permission'|'models'|'network'|'session-status'|'sessions'|'doc-browser'}
+ * @returns {'usage'|'claude-usage'}
  */
 export function getInitialActiveModule() {
-  // 原「状态灯」已改名为「会话状态」（#41），记住的旧模块直接带过去
-  const storedModule = localStorage.getItem('codepal-active-module') === 'k28-status-light'
-    ? 'session-status'
-    : localStorage.getItem('codepal-active-module')
+  const storedModule = localStorage.getItem('codepal-active-module')
   return VALID_ACTIVE_MODULES.has(storedModule) ? storedModule : DEFAULT_ACTIVE_MODULE
 }
 
@@ -90,9 +73,6 @@ export default function App() {
     setActiveModule(moduleId)
     localStorage.setItem('codepal-active-module', moduleId)
   }
-
-  // 主进程要求切页（点系统通知后切到网络诊断）
-  useMainNavigation((moduleId) => handleModuleChange(moduleId), VALID_ACTIVE_MODULES)
 
   useEffect(() => {
     if (activeModule === 'usage') {
@@ -131,35 +111,6 @@ export default function App() {
     }
   }, [])
 
-  // 启动时静默尝试接入 Claude Code 会员额度状态，不打断用户主流程
-  useEffect(() => {
-    let isDisposed = false
-
-    const bootstrapClaudeUsageStatus = async () => {
-      if (!window.electronAPI?.ensureClaudeUsageStatusInstalled) return
-
-      try {
-        const result = await window.electronAPI.ensureClaudeUsageStatusInstalled({ force: false, intent: 'silent' })
-        if (isDisposed) return
-
-        // 检测失败只记日志，不弹窗，避免启动噪音过大
-        if (!result?.success && result?.error) {
-          console.warn('[claude-usage-status] bootstrap skipped:', result.error)
-        }
-      } catch (error) {
-        if (!isDisposed) {
-          console.warn('[claude-usage-status] bootstrap failed:', error?.message || error)
-        }
-      }
-    }
-
-    bootstrapClaudeUsageStatus()
-
-    return () => {
-      isDisposed = true
-    }
-  }, [])
-
   /**
    * 打开新版下载页
    */
@@ -178,23 +129,12 @@ export default function App() {
         appUpdate={appUpdateState}
         onDownloadUpdate={handleUpdateClick}
       >
-        {activeModule === 'skills' && <SkillsPage />}
         {(activeModule === 'usage' || hasVisitedUsage) && (
           <div className="keep-alive-wrapper" hidden={activeModule !== 'usage'}>
             <UsageMonitorModule isActive={activeModule === 'usage'} />
           </div>
         )}
         {activeModule === 'claude-usage' && <PlanManagementPage />}
-        {activeModule === 'project-init' && <ProjectInitPage />}
-        {activeModule === 'permission' && <PermissionModePage />}
-        {activeModule === 'models' && <ModelsPage />}
-        {activeModule === 'modelHub' && <ModelHubPage onNavigate={handleModuleChange} />}
-        {activeModule === 'devPlugin' && <DevPluginPage />}
-        {activeModule === 'network' && <NetworkDiagnosticsPage />}
-        {activeModule === 'claudeEnvironment' && <ClaudeEnvironmentPage />}
-        {activeModule === 'session-status' && <SessionStatusPage />}
-        {activeModule === 'sessions' && <SessionBrowserPage />}
-        {activeModule === 'doc-browser' && <DocBrowserPage />}
       </WorkbenchLayout>
 
     </div>
