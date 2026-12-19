@@ -39,8 +39,11 @@ export default function ChannelPopover({ plan, keyHints = [], onSave, onRemove, 
       setFailed(true)
     }
   }
+  const currencyChanged = currency !== plan.currency
   const hint = failed
     ? '没保存上，再试一次。'
+    : currencyChanged
+      ? `改币种不会换算已经填的订阅费：保存后记得在「订阅费」里改成${currency === 'CNY' ? '人民币' : '美元'}的价格，否则倍数不对。`
     : badProvider
       ? '供应商只能填英文字母、数字和 - _ . /'
       : cleaned.length
@@ -107,7 +110,7 @@ export default function ChannelPopover({ plan, keyHints = [], onSave, onRemove, 
       <Button variant="ghost" size="sm" disabled={busy || routes.length >= 12} onClick={() => setRoutes((old) => [...old, { source: '', provider: '', modelPrefix: '' }])}>
         + 加一条渠道
       </Button>
-      <div className={`plan-hint ${failed || badProvider ? 'plan-warn' : ''}`}>{hint}</div>
+      <div className={`plan-hint ${failed || badProvider || currencyChanged ? 'plan-warn' : ''}`}>{hint}</div>
       <div className="plan-pop-actions">
         <Button variant="ghost" size="sm" className="plan-danger-link" disabled={busy} onClick={onRemove}>
           从列表移走

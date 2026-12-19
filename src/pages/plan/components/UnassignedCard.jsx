@@ -86,7 +86,7 @@ export default function UnassignedCard({ plans, revision, onAssign }) {
         <>
           {data.failedSources?.length > 0 && <div className="plan-note">有 {data.failedSources.map(sourceLabel).join('、')} 的记录这次没读出来，数字可能偏少。</div>}
           {data.unassigned.length === 0 && data.ambiguous.length === 0 ? (
-            <div className="plan-empty">本月的用量都归到套餐里了</div>
+            <div className="plan-empty">{data.pending ? '正在统计…' : '本月的用量都归到套餐里了'}</div>
           ) : (
             <div className="plan-models" data-testid="plan-unassigned-list">
               <Rows rows={data.unassigned} plans={plans} onAssign={onAssign} tone="" />

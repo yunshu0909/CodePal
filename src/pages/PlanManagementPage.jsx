@@ -4,7 +4,7 @@
  * - 读不到清单（旧主进程或出错）时照升级前的两张卡显示。
  * @module pages/PlanManagementPage
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import PageShell from '../components/PageShell'
 import Button from '../components/Button/Button'
 import { notifyToast } from '../components/Toast'
@@ -47,9 +47,11 @@ function PlanCards({ catalog, keyHints, onChanged }) {
         } catch {}
         if (!result?.success) {
           notifyToast({ message: '没移走，再试一次', type: 'error' })
-          return
+          return false
         }
         onChanged(result.data)
+        // confirmDialog 要 onConfirm 返回 true 才关
+        return true
       },
     })
   }, [onChanged])
@@ -111,20 +113,31 @@ export default function PlanManagementPage() {
     changed(result.data)
     notifyToast({ message: '已加上，点卡片里的「设置」填订阅费', type: 'success' })
   }, [changed])
-  const assign = useCallback(async (planId, route) => {
-    const plan = catalog?.plans.find((p) => p.id === planId)
-    if (!plan) return
-    let result = null
-    try {
-      result = await window.electronAPI.updatePlan({ planId, routes: [...plan.routes, route] })
-    } catch {}
-    if (!result?.success) {
-      notifyToast({ message: '没归上，再试一次', type: 'error' })
-      return
+  // 「归到」排队一个个来，每次按上一次存完的最新清单追加，连点两条不会互相覆盖
+  const catalogRef = useRef(catalog)
+  catalogRef.current = catalog
+  const assignQueue = useRef(Promise.resolve())
+  const assign = useCallback((planId, route) => {
+    const run = async () => {
+      const plan = catalogRef.current?.plans.find((p) => p.id === planId)
+      if (!plan) return
+      const same = (r) => r.source === route.source && r.provider === route.provider && !r.modelPrefix
+      if (plan.routes.some(same)) return
+      let result = null
+      try {
+        result = await window.electronAPI.updatePlan({ planId, routes: [...plan.routes, route] })
+      } catch {}
+      if (!result?.success) {
+        notifyToast({ message: '没归上，再试一次', type: 'error' })
+        return
+      }
+      catalogRef.current = { ...result.data, templates: catalogRef.current?.templates || [] }
+      changed(result.data)
+      notifyToast({ message: `已归到「${plan.name}」`, type: 'success' })
     }
-    changed(result.data)
-    notifyToast({ message: `已归到「${plan.name}」`, type: 'success' })
-  }, [catalog, changed])
+    assignQueue.current = assignQueue.current.then(run, run)
+    return assignQueue.current
+  }, [changed])
   const plans = catalog?.plans || []
   const actions = (
     <span className="plan-add-anchor">

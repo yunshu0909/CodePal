@@ -93,3 +93,29 @@ it('未归套餐卡按渠道列出，小额保留两位小数；选「归到」�
   await waitFor(() => expect(electron.updatePlan).toHaveBeenCalled())
   expect(electron.updatePlan.mock.calls[0][0]).toEqual({ planId: 'claude', routes: [{ source: 'claude', provider: 'anthropic' }, { source: 'agy', provider: 'google' }] })
 })
+
+it('连着把两条渠道归到同一张卡：两条都留下，不互相覆盖（Helium 1-4）', async () => {
+  const electron = api()
+  electron.queryUnassignedUsage = vi.fn(async () => ({ success: true, data: { unassigned: [
+    { channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 1, models: [], missingCount: 0 },
+    { channel: 'dsh:deepseek', source: 'dsh', provider: 'deepseek', tokens: 2_000_000, total: 1, models: [], missingCount: 0 },
+  ], ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 7 } }))
+  render(<PlanManagementPage />)
+  const card = await screen.findByTestId('plan-unassigned-card')
+  await within(card).findByText('dsh · DeepSeek')
+  fireEvent.change(within(card).getByLabelText('把 agy · Google 归到'), { target: { value: 'claude' } })
+  fireEvent.change(within(card).getByLabelText('把 dsh · DeepSeek 归到'), { target: { value: 'claude' } })
+  await waitFor(() => expect(electron.updatePlan).toHaveBeenCalledTimes(2))
+  expect(electron.updatePlan.mock.calls[1][0].routes).toEqual([{ source: 'claude', provider: 'anthropic' }, { source: 'agy', provider: 'google' }, { source: 'dsh', provider: 'deepseek' }])
+})
+
+it('移走套餐：确认后对话框关上（Helium 1-2）', async () => {
+  const electron = api()
+  render(<PlanManagementPage />)
+  const cards = await screen.findAllByTestId('plan-card')
+  fireEvent.click(within(cards[1]).getByRole('button', { name: '智谱 GLM Coding Plan 的渠道' }))
+  fireEvent.click(within(screen.getByTestId('plan-channel-popover')).getByText('从列表移走'))
+  fireEvent.click(await screen.findByRole('button', { name: '移走' }))
+  await waitFor(() => expect(electron.removePlan).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(screen.queryByRole('button', { name: '移走' })).toBeNull())
+})

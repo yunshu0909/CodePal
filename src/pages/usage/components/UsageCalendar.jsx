@@ -95,12 +95,7 @@ export default function UsageCalendar({
               {target > 0 && (
                 <>
                   ，完成 <b>{Math.round(((data?.total || 0) / monthTarget) * 100)}%</b>
-                  {monthCost !== null && (
-                <span title="按价格表折合的 API 费用（美元）">
-                  ，折合 <b>{formatCost(monthCost)}</b>
-                </span>
-              )}
-            </>
+                </>
               )}
               {monthCost !== null && (
                 <span title="按价格表折合的 API 费用（美元）">

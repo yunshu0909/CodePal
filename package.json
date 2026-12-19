@@ -24,7 +24,7 @@
     "test:ui": "vitest --ui",
     "test:report": "npm run test:coverage && node tests/generate-report.js",
     "test:usage-model-cost": "vitest run tests/usageModelCost.test.js tests/modelAlias.test.js",
-    "test:usage-calendar": "vitest run tests/calendarUtils.test.js tests/usageCalendarService.test.js tests/UsageMonitorPage.calendar.test.jsx tests/usageCalendarIsolation.test.jsx tests/usageCalendarStrict.test.js tests/usageCalendarEdges.test.jsx",
+    "test:usage-calendar": "vitest run tests/calendarUtils.test.js tests/usageCalendarService.test.js tests/UsageMonitorPage.calendar.test.jsx tests/usageCalendarIsolation.test.jsx tests/usageCalendarStrict.test.js tests/usageCalendarEdges.test.jsx tests/usageCostAndTools.test.jsx",
     "test:plan": "vitest run tests/plan",
     "test:shared-usage": "vitest run tests/sharedUsage",
     "test:models": "vitest run tests/models --testTimeout=20000",

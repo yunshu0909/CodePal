@@ -15,7 +15,7 @@ export default function DayDetail({ date, day, today, target }) {
   const [view, setView] = useState('model')
   if (!day || day.status !== 'ready') return null
   const status = getGoalStatus(day.total, target),
-    rows = view === 'source' ? getSourceRows(day.sources) : getModelRows(day.models)
+    rows = view === 'source' && day.sources ? getSourceRows(day.sources) : getModelRows(day.models)
   const cost = dayCost(day.models)
   return (
     <section className="uc-card np-card uc-detail" data-testid="day-detail" aria-label="选中日模型构成">
