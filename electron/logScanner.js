@@ -34,7 +34,8 @@ async function readCodexUsageLines(filePath) {
       if (data.type === 'turn_context') {
         event = { type: data.type, payload: { model: payload?.model, cwd: payload?.cwd } }
       } else if (data.type === 'session_meta') {
-        event = { type: data.type, payload: { forked_from_id: payload?.forked_from_id } }
+        // model_provider 用来把用量归到渠道（openai 或用户自定义的供应商），3.0.0 起保留
+        event = { type: data.type, payload: { forked_from_id: payload?.forked_from_id, model_provider: payload?.model_provider } }
       } else if (data.type === 'event_msg' && payload?.type === 'token_count' && payload.info?.total_token_usage) {
         const usage = payload.info.total_token_usage
         event = { type: data.type, timestamp: data.timestamp, payload: { type: 'token_count', info: { total_token_usage: {

@@ -8,6 +8,7 @@
  * @module electron/services/usageLogScan/claude
  */
 const path = require('path')
+const { claudeProjectsDir } = require('../../platform/toolPaths')
 const os = require('os')
 const { scanLogFilesInRange } = require('../../logScanner')
 const { extractProjectNameFromCwd, listJsonlFilesRecursive, normalizeModelName, pathExists, toBeijingDateKey, toSafeInt } = require('./common')
@@ -106,7 +107,7 @@ async function scanClaudeLogs(start, end, deps = {}) {
   const homeDir = deps.homeDir || os.homedir()
 
   // Only trusted main-process consumers can override the isolated projects root.
-  const claudeBasePath = deps.claudeProjectsDir || path.join(homeDir, '.claude', 'projects')
+  const claudeBasePath = deps.claudeProjectsDir || claudeProjectsDir({ homeDir, env: deps.env })
   const exists = await pathExistsFn(claudeBasePath)
 
   if (!exists) {

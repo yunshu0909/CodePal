@@ -20,7 +20,7 @@ export function collectCodexUsageRecords(files, start, end) {
   for (const file of files || []) {
     const stem = String(file.path || '').split(/[\\/]/).pop().replace(/\.jsonl$/i, '')
     const id = (stem.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1] || stem).toLowerCase()
-    const state = sessions.get(id) || { input: 0, output: 0, cache: 0, model: 'codex', project: '未知项目', fork: false, firstTime: null }
+    const state = sessions.get(id) || { input: 0, output: 0, cache: 0, model: 'codex', project: '未知项目', provider: null, fork: false, firstTime: null }
     sessions.set(id, state)
     // file.events 由窗口上下文缓存（同一文件在同一次查询里只解析一次 JSON）；
     // 没有缓存时退回逐行解析，保证单次调用路径语义不变。
@@ -34,6 +34,7 @@ export function collectCodexUsageRecords(files, start, end) {
         if (typeof data.payload?.cwd === 'string') state.project = data.payload.cwd.split(/[\\/]/).filter(Boolean).pop() || '未知项目'
       }
       if (data.type === 'session_meta' && data.payload?.forked_from_id) state.fork = true
+      if (data.type === 'session_meta' && typeof data.payload?.model_provider === 'string' && data.payload.model_provider.trim()) state.provider = data.payload.model_provider.trim().slice(0, 64)
       if (data.type !== 'event_msg' || data.payload?.type !== 'token_count') continue
       const usage = data.payload.info?.total_token_usage
       const timestamp = new Date(data.timestamp)
@@ -49,6 +50,7 @@ export function collectCodexUsageRecords(files, start, end) {
         timestamp, model: state.model, project: state.project,
         input: Math.max(0, input - state.input - addedCache),
         output: output - state.output, cacheRead: addedCache, cacheCreate: 0,
+        ...(state.provider ? { provider: state.provider } : {}),
       }
       state.input = input; state.output = output; state.cache = cache
       if (state.fork && timestamp.getTime() - state.firstTime < REPLAY_WINDOW_MS) continue

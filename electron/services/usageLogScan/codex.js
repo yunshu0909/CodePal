@@ -8,6 +8,7 @@
  * @module electron/services/usageLogScan/codex
  */
 const path = require('path')
+const { codexSessionsDir } = require('../../platform/toolPaths')
 const os = require('os')
 const { scanLogFilesInRange } = require('../../logScanner')
 const { pathExists, toBeijingDateKey, toSafeInt } = require('./common')
@@ -124,7 +125,7 @@ function pickCodexMaxSnapshot(current, incoming) {
 async function scanCodexLogs(start, end, deps = {}) {
   const pathExistsFn = deps.pathExistsFn || pathExists
   const scanLogFilesInRangeFn = deps.scanLogFilesInRangeFn || scanLogFilesInRange
-  const codexBasePath = path.join(deps.homeDir || os.homedir(), '.codex', 'sessions')
+  const codexBasePath = codexSessionsDir({ homeDir: deps.homeDir || os.homedir(), env: deps.env })
   if (!(await pathExistsFn(codexBasePath))) return []
   // 模型上下文和窗口前基线可能在文件开头，不能只读最后 10000 行。
   const codexOptions = { codexUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}) }

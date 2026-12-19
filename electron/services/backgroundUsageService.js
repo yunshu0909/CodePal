@@ -8,6 +8,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { backgroundProjectsDir } = require('../platform/modelPaths')
+const { claudeProjectsDir, effectiveEnv } = require('../platform/toolPaths')
 const { scanClaudeLogs, findEarliestClaudeDate } = require('./usageLogScan/claude')
 const { createLogScanWindowContext } = require('../logScanner')
 
@@ -35,9 +36,11 @@ async function listStrict(root) {
 }
 
 /** @param {object} options Trusted overrides for isolated tests. @returns {object} Shared-statistics source adapter. */
-function createBackgroundUsageService({ homeDir = os.homedir(), env = process.env } = {}) {
+function createBackgroundUsageService({ homeDir = os.homedir(), env: givenEnv } = {}) {
+  const env = effectiveEnv({ homeDir, env: givenEnv })
   const root = backgroundProjectsDir({ homeDir, env })
-  const primaryRoot = path.join(homeDir, '.claude', 'projects')
+  // 和主扫描用同一个有效目录；CLAUDE_CONFIG_DIR 指到后台隔离目录时两边相同，下面按相同处理，不重复计
+  const primaryRoot = claudeProjectsDir({ homeDir, env })
   async function roots() {
     const background = await realDirectory(root)
     if (!background) return { background: null, primary: null }

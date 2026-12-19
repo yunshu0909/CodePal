@@ -11,6 +11,7 @@
  */
 
 const path = require('path')
+const { claudeProjectsDir, codexSessionsDir } = require('../platform/toolPaths')
 const os = require('os')
 const { readClaudeUsageLines } = require('../logScanner')
 const common = require('./usageLogScan/common')
@@ -35,8 +36,8 @@ async function findEarliestLogDate(deps = {}) {
   const findCodexFn = deps.findEarliestCodexDateFn || findEarliestCodexDate
   const findDshFn = deps.findEarliestDshDateFn || findEarliestDshDate
 
-  const claudeBasePath = path.join(homeDir, '.claude', 'projects')
-  const codexBasePath = path.join(homeDir, '.codex', 'sessions')
+  const claudeBasePath = claudeProjectsDir({ homeDir, env: deps.env })
+  const codexBasePath = codexSessionsDir({ homeDir, env: deps.env })
   const dshBasePath = path.join(homeDir, '.dsh', 'sessions')
 
   const [claudeExists, codexExists, dshExists] = await Promise.all([
