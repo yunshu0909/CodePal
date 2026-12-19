@@ -1,13 +1,15 @@
 {
   "version": "2026-11-15",
-  "updatedAt": "2026-11-15",
+  "updatedAt": "2026-12-19",
   "exchangeRate": 6.7253,
   "aliases": {
     "gpt-6-astra-for-law": "gpt-6-astra-law",
     "deepseek-v4-flash": "deepseek-v4.1-flash",
     "deepseek-flash": "deepseek-v4.1-flash",
     "deepseek-v4-1-flash-expires-on-0910": "deepseek-v4.1-flash",
-    "k3-256k": "kimi-k3"
+    "k3-256k": "kimi-k3",
+    "deepseek-v4-1-flash-1017": "deepseek-v4.1-flash",
+    "deepseek-v4-1-flash-1214": "deepseek-v4.1-flash"
   },
   "models": {
     "gpt-6-1-terra": {
@@ -413,6 +415,34 @@
       "input": 15,
       "output": 120,
       "cacheRead": 15,
+      "cacheWrite": 0
+    },
+    "gemini-4-neon": {
+      "displayName": "Gemini 4 Neon",
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.15,
+      "cacheWrite": 0
+    },
+    "gemini-4-carbon": {
+      "displayName": "Gemini 4 Carbon",
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
+      "cacheWrite": 0
+    },
+    "gemini-4-hydrogen": {
+      "displayName": "Gemini 4 Hydrogen",
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 0
+    },
+    "gemini-helium": {
+      "displayName": "Gemini Helium",
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.075,
       "cacheWrite": 0
     }
   }

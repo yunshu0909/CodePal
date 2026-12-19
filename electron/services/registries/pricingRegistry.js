@@ -35,6 +35,8 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'deepseek-flash': 'deepseek-v4.1-flash',
     'deepseek-v4-1-flash-expires-on-0910': 'deepseek-v4.1-flash',
     'k3-256k': 'kimi-k3',
+    'deepseek-v4-1-flash-1017': 'deepseek-v4.1-flash',
+    'deepseek-v4-1-flash-1214': 'deepseek-v4.1-flash',
   },
   // 和 src/config/pricing.json 的 models 逐项一致（含 history 历史价），顺序也一样。
   // tests/plan/pricingFallbackSync.test.js 守着：改了 pricing.json 就把同样的改动抄到这里。
@@ -78,6 +80,11 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'kimi-k3': { displayName: 'Kimi K3', input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
     'kimi-k2-5': { displayName: 'Kimi K2.5', input: 0.6, output: 3, cacheRead: 0.15, cacheWrite: 0 },
     'kimi-for-coding': { displayName: 'Kimi for Coding', input: 0.6, output: 3, cacheRead: 0.15, cacheWrite: 0 },
+    // Gemini 官方价（ai.google.dev/gemini-api/docs/pricing，2026-12-19 核对；只有隐式缓存，没有缓存写入价）
+    'gemini-4-neon': { displayName: 'Gemini 4 Neon', input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+    'gemini-4-carbon': { displayName: 'Gemini 4 Carbon', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+    'gemini-4-hydrogen': { displayName: 'Gemini 4 Hydrogen', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+    'gemini-helium': { displayName: 'Gemini Helium', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
     'deepseek-v4-1-flash': { displayName: 'DeepSeek V4.1 Flash', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 },
     'deepseek-v4-flash-vision-exp': { displayName: 'DeepSeek V4 Flash (Vision)', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 },
     'deepseek-v4-pro': { displayName: 'DeepSeek V4 Pro', input: 0.669115, output: 2.007345, cacheRead: 0.022304, cacheWrite: 0.669115 },

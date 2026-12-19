@@ -375,10 +375,20 @@ function createSharedUsageStatistics({
   function projectDay(entry) {
     if (hasFailed(entry)) return { status: 'failed', error: '统计失败' }
     const summary = summaryOf(entry)
+    // 按工具分的 Token（用量页「按工具」看）；只有旧总数的日子，旧总数单列一项
+    const sources = {}
+    for (const id of entry.legacy ? sourceIds.filter((i) => supplementary.has(i)) : sourceIds) {
+      const src = entry.sources[id]
+      if (src?.status !== 'ready') continue
+      const sum = src.records.reduce((acc, r) => acc + FIELDS.reduce((x, f) => x + r[f], 0), 0)
+      if (sum > 0) sources[id] = sum
+    }
+    if (entry.legacy?.summary?.total > 0) sources.legacy = entry.legacy.summary.total
     return {
       status: 'ready',
       total: summary.summary.total,
       models: summary.models,
+      sources,
       cached: Boolean(entry.legacy) || entry.date < dayKey(nowFn()),
       generatedAt: summary.generatedAt,
       ...(entry.legacy ? { legacy: true } : {}),

@@ -88,3 +88,5 @@
  .uc-page .uc-calendar .uc-day .uc-ring {width:26px!important;height:26px!important}
  .uc-page .uc-calendar .uc-day .uc-ring svg {width:26px;height:26px}
 }
+/* 3.0.0：日详情「按模型 / 按工具」切换靠右 */
+.uc-detail-heading .uc-detail-switch { margin-left: auto; }

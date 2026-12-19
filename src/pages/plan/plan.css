@@ -151,3 +151,5 @@
 .plan-page .plan-unassigned-tokens { font-family: var(--num); color: var(--fg-2); text-align: right; }
 .plan-page .plan-unassigned-row.plan-ambiguous .plan-nm::before { background: var(--ic-orange); }
 .plan-page .plan-assign { font: inherit; font-size: 11px; color: var(--fg-2); background: transparent; border: .5px solid var(--sep, rgba(0,0,0,.15)); border-radius: 6px; padding: 1px 4px; }
+.plan-page .plan-add-item .btn__label { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; }
+.plan-page .plan-unassigned { margin-top: 12px; }

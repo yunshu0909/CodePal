@@ -9,6 +9,9 @@ import { formatMoney } from '../planPresentation'
 import { formatToken } from '../../usage/calendarUtils'
 import { providerLabel, sourceLabel } from '../channels'
 
+/** @param {number|null} v 美元 @returns {string} 小额保留两位小数，免得都显示成 $0 */
+const usd = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 10 ? '$' + v.toFixed(2) : formatMoney(v, 'USD'))
+
 /** @returns {{start: string, end: string, label: string}} 本月（北京时间） */
 function thisMonth() {
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
@@ -25,7 +28,7 @@ function Rows({ rows, plans, onAssign, tone }) {
         {sourceLabel(row.source)} · {providerLabel(row.provider)}
       </span>
       <span className="plan-unassigned-tokens">{formatToken(row.tokens)}</span>
-      <span className="plan-v">{formatMoney(row.total, 'USD')}{row.missingCount ? ` · ${row.missingCount} 个缺价` : ''}</span>
+      <span className="plan-v">{usd(row.total)}{row.missingCount ? ` · ${row.missingCount} 个缺价` : ''}</span>
       {plans.length > 0 && (
         <select
           className="plan-assign"
@@ -76,7 +79,7 @@ export default function UnassignedCard({ plans, revision, onAssign }) {
     <section className="plan-card np-card plan-unassigned" data-testid="plan-unassigned-card">
       <div className="plan-hd">
         <b>未归套餐 · {month.label}</b>
-        <span className="plan-type">{data ? `按量折合 ${formatMoney(total(data.unassigned), 'USD')}` : ''}</span>
+        <span className="plan-type">{data ? `按量折合 ${usd(total(data.unassigned))}` : ''}</span>
       </div>
       {error && <div className="plan-empty">读取失败，稍后会自动再试</div>}
       {data && (

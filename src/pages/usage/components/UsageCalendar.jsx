@@ -4,6 +4,7 @@ import Button from '../../../components/Button/Button'
 import DayRing from './DayRing'
 import GoalPopover from './GoalPopover'
 import { formatToken, getGoalStatus, getMonthCells, getMonthDays, shiftMonth } from '../calendarUtils'
+import { calculateCosts, formatCost } from '../../../store/costCalculator'
 /** @param {object} props @returns {JSX.Element} */
 export default function UsageCalendar({
   month,
@@ -28,6 +29,16 @@ export default function UsageCalendar({
     !loading && !error && !Object.values(days).some((d) => d.status === 'ready' && d.total > 0) && !data?.failedDays
   const monthTarget = target * getMonthDays(month),
     failed = data?.failedDays || 0
+  // 本月折合 API 费用：把每天按模型的 Token 合起来按价格表算；一个模型都没价格时不显示
+  const monthModels = {}
+  for (const d of Object.values(days)) {
+    if (d.status !== 'ready') continue
+    for (const [name, v] of Object.entries(d.models || {})) {
+      const m = (monthModels[name] ||= { name, input: 0, output: 0, cacheRead: 0, cacheCreate: 0 })
+      for (const f of ['input', 'output', 'cacheRead', 'cacheCreate']) m[f] += Number(v[f]) || 0
+    }
+  }
+  const monthCost = calculateCosts(Object.values(monthModels)).totalCost
   return (
     <>
       <div className="uc-month-heading">
@@ -84,7 +95,17 @@ export default function UsageCalendar({
               {target > 0 && (
                 <>
                   ，完成 <b>{Math.round(((data?.total || 0) / monthTarget) * 100)}%</b>
-                </>
+                  {monthCost !== null && (
+                <span title="按价格表折合的 API 费用（美元）">
+                  ，折合 <b>{formatCost(monthCost)}</b>
+                </span>
+              )}
+            </>
+              )}
+              {monthCost !== null && (
+                <span title="按价格表折合的 API 费用（美元）">
+                  ，折合 <b>{formatCost(monthCost)}</b>
+                </span>
               )}
             </>
           )}
