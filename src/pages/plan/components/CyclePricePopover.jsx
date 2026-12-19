@@ -5,13 +5,14 @@
  * @module pages/plan/CyclePricePopover
  */
 import React, { useRef, useState } from 'react';
-import { monthDay } from '../planPresentation';
+import { currencySymbol, monthDay } from '../planPresentation';
 import usePopoverDismiss from '../../../hooks/usePopoverDismiss';
 /** @param {object} props Cycle and save callback resolving to {success}. @returns {JSX.Element} Anchored one-field popover. */
 export default function CyclePricePopover({
   cycle,
   onSave,
-  onClose
+  onClose,
+  currency = 'USD'
 }) {
   const [value, setValue] = useState(String(cycle.price));
   const [invalid, setInvalid] = useState(false);
@@ -44,7 +45,7 @@ export default function CyclePricePopover({
     }
   }}>
   <div className="plan-pop-title">{monthDay(cycle.start)} – {monthDay(cycle.end)} 这一期</div>
-  <label className="plan-pop-row"><span>订阅费</span><div className={`plan-in np-in ${saving ? 'plan-busy' : ''}`}><span>$</span><input aria-label="订阅费" inputMode="decimal" autoFocus value={value} disabled={saving} aria-invalid={invalid} onChange={e => setValue(e.target.value)} /></div></label>
+  <label className="plan-pop-row"><span>订阅费</span><div className={`plan-in np-in ${saving ? 'plan-busy' : ''}`}><span>{currencySymbol(currency)}</span><input aria-label="订阅费" inputMode="decimal" autoFocus value={value} disabled={saving} aria-invalid={invalid} onChange={e => setValue(e.target.value)} /></div></label>
   <div className={`plan-hint ${invalid ? 'plan-warn' : ''}`}>{hint}</div>
  </div>;
 }

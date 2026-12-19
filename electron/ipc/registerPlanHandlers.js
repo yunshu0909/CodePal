@@ -53,11 +53,12 @@ const catalogFields = {
   'catalog-add': ['templateId', 'name', 'currency'],
   'catalog-remove': ['planId'],
   'catalog-update': ['planId', 'name', 'currency', 'routes'],
-  unassigned: ['start', 'end']
+  unassigned: ['start', 'end'],
+  'key-hints': []
 };
 /** @param {string} kind @param {unknown} p @returns {boolean} 套餐清单 / 未归套餐通道的入参形状（细节校验在服务里） */
 function validCatalog(kind, p) {
-  if (kind === 'catalog-list') return p === undefined || (p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).length === 0);
+  if (kind === 'catalog-list' || kind === 'key-hints') return p === undefined || (p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).length === 0);
   if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).some(k => !catalogFields[kind].includes(k))) return false;
   if (kind === 'catalog-add') return typeof p.templateId === 'string' && (p.name === undefined || typeof p.name === 'string') && (p.currency === undefined || typeof p.currency === 'string');
   if (kind === 'catalog-remove') return validPlanId(p.planId);
@@ -80,6 +81,7 @@ function registerPlanHandlers({
           else if (kind === 'catalog-add') data = await service.catalog.add({ templateId: p.templateId, name: p.name, currency: p.currency });
           else if (kind === 'catalog-remove') data = await service.catalog.remove(p.planId);
           else if (kind === 'catalog-update') data = await service.catalog.update(p.planId, { name: p.name, currency: p.currency, routes: p.routes });
+          else if (kind === 'key-hints') data = await service.keyHints();
           else data = await service.unassigned({ start: p.start, end: p.end });
           return { success: true, data };
         } catch {

@@ -15,6 +15,24 @@ export function formatMultiplier(value) {
 export function formatUSD(value) {
   return typeof value !== 'number' || !Number.isFinite(value) ? '—' : '$' + Math.round(value).toLocaleString('en-US');
 }
+/** @param {'USD'|'CNY'} [currency] @returns {string} 币种符号 */
+export function currencySymbol(currency) {
+  return currency === 'CNY' ? '¥' : '$';
+}
+/** @param {number|null} value 金额（已是该币种）. @param {'USD'|'CNY'} [currency] @returns {string} 取整金额或横杠 */
+export function formatMoney(value, currency = 'USD') {
+  return typeof value !== 'number' || !Number.isFinite(value) ? '—' : currencySymbol(currency) + Math.round(value).toLocaleString('en-US');
+}
+/**
+ * 价格表统一是美元；人民币套餐把等价 API 费用按汇率换成人民币，和订阅费同一币种比。
+ * @param {object|null} usage 周期查询结果 @param {'USD'|'CNY'} currency @returns {object|null}
+ */
+export function usageInCurrency(usage, currency) {
+  if (!usage || currency !== 'CNY') return usage;
+  const rate = usage.exchangeRate;
+  const conv = v => typeof v === 'number' && Number.isFinite(v) && rate ? v * rate : typeof v === 'number' && !rate ? null : v;
+  return { ...usage, total: conv(usage.total), models: (usage.models || []).map(m => ({ ...m, cost: conv(m.cost) })) };
+}
 /** @param {string} date Calendar date. @returns {string} MM.DD. */
 export function monthDay(date) {
   return date?.slice(5).replace('-', '.') || '';
@@ -26,7 +44,8 @@ export function describePlan({
   usage,
   today,
   loading = false,
-  error = null
+  error = null,
+  currency = 'USD'
 }) {
   if (!cycle || !plan.cycles?.length) return {
     state: 'unset',
@@ -50,7 +69,7 @@ export function describePlan({
     warning = state === 'active' && n >= 1 && n <= 3;
   const badge = state === 'history' ? '已结束' : state === 'paused' ? '已停' : state === 'expired' ? '已到期 · 待确认' : warning ? '快到期' : '';
   // 副行一次只放一句：状态话 > 记录从 > 缺价格 > 还差 / 省了
-  let subtitle = recordsFrom ? `记录从 ${monthDay(recordsFrom)} 起` : missingCount ? `${missingCount} 个模型缺价格，未计入` : total > 0 ? bad ? `还差 ${formatUSD(cycle.price - total)} 回本` : ratio >= 1 ? `省了 ${formatUSD(total - cycle.price)}` : '' : '';
+  let subtitle = recordsFrom ? `记录从 ${monthDay(recordsFrom)} 起` : missingCount ? `${missingCount} 个模型缺价格，未计入` : total > 0 ? bad ? `还差 ${formatMoney(cycle.price - total, currency)} 回本` : ratio >= 1 ? `省了 ${formatMoney(total - cycle.price, currency)}` : '' : '';
   if (loading) subtitle = '正在统计…';
   if (state === 'paused') subtitle = '已停 · 最后一期结果';else if (state === 'expired') subtitle = '这期续了吗？';
   const remaining = state === 'history' ? `已结束 · ${duration} 天` : state === 'paused' ? '已停' : state === 'expired' ? `${monthDay(cycle.end)} 已到期` : n === 1 ? '今天到期' : `还剩 ${n} 天`;

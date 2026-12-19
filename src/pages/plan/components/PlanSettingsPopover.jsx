@@ -9,7 +9,7 @@
  * @module pages/plan/PlanSettingsPopover
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { formatUSD } from '../planPresentation';
+import { currencySymbol, formatMoney } from '../planPresentation';
 const legal = d => Number.isFinite(d.price) && d.price > 0 && Number.isInteger(d.billingDay) && d.billingDay >= 1 && d.billingDay <= 31;
 const numeric = value => value.trim() === '' ? NaN : Number(value);
 /** @param {object} props Last saved plan, safe hints and save callback. @returns {JSX.Element} Original anchored popover. */
@@ -20,7 +20,8 @@ export default function PlanSettingsPopover({
   metadata,
   today,
   onSave,
-  onClose
+  onClose,
+  currency = 'USD'
 }) {
   const initial = {
     price: plan.price ?? metadata?.suggestedPrice ?? '',
@@ -155,7 +156,7 @@ export default function PlanSettingsPopover({
   }}>
   <div className="plan-pop-title">{name} 订阅</div>
   <div className="plan-pop-row"><span>类型</span><div className="plan-in np-in plan-readonly" title={metadata?.type}>{metadata?.type && metadata.type !== '未知' ? `${metadata.type} · 本机读到` : '未知'}</div></div>
-  <label className="plan-pop-row"><span>订阅费</span><div className="plan-in np-in"><span>$</span><input aria-label="订阅费" inputMode="decimal" autoFocus value={draft.price} aria-invalid={Boolean(touched.price && (!Number.isFinite(parsed.price) || parsed.price <= 0))} onChange={e => {
+  <label className="plan-pop-row"><span>订阅费</span><div className="plan-in np-in"><span>{currencySymbol(currency)}</span><input aria-label="订阅费" inputMode="decimal" autoFocus value={draft.price} aria-invalid={Boolean(touched.price && (!Number.isFinite(parsed.price) || parsed.price <= 0))} onChange={e => {
           dirty.current.price = true;
           const price = e.target.value;
           setDraft(old => ({...old, price}));
@@ -166,7 +167,7 @@ export default function PlanSettingsPopover({
           setDraft(old => ({...old, billingDay}));
         }} onBlur={e => blur('billingDay', e)} /><span>号</span></div></label>
   <div className="plan-pop-row"><span>自动续费</span><label className="plan-check"><input type="checkbox" aria-label="到期自动进下一周期" checked={draft.autoRenew} disabled={savingRenewal} onChange={e => saveRenewal(e.target.checked)} /><span>到期自动进下一周期</span></label></div>
-  {warn && <div className="plan-hint plan-warn">改价从本周期起按 {formatUSD(parsed.price)} 算，倍数会变；已结束的周期按当时价格保留。</div>}
+  {warn && <div className="plan-hint plan-warn">改价从本周期起按 {formatMoney(parsed.price, currency)} 算，倍数会变；已结束的周期按当时价格保留。</div>}
   <div className="plan-hint">回车保存。不勾自动续费，到期后会停下来让你确认一次。</div>
  </div>;
 }

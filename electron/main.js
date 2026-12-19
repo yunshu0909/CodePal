@@ -54,6 +54,7 @@ const { createUsageStatisticsScheduler } = require('./services/usageStatisticsSc
 const { configureSharedStatistics } = require('./services/dailySummaryService')
 const { createPlanUsageQuery, createUnassignedQuery, getEffectivePricing } = require('./services/plan/planUsageService')
 const { createPlanCatalogService } = require('./services/plan/planCatalogService')
+const { readKeyHints } = require('./services/plan/keyHints')
 const { createPlanPriceOverrideService } = require('./services/plan/planPriceOverrideService')
 const { readPlanMetadata } = require('./services/plan/planMetadataService')
 const {
@@ -92,6 +93,8 @@ const planService = {
   setLocalPrice: async (model, prices) => { planPriceOverrides.set(model, prices); return {} },
   clearLocalPrice: async model => { planPriceOverrides.clear(model); return {} },
 }
+// 各渠道当前 key 的尾 4 位（只作提示，不当历史归属的证据）；原文不出主进程
+planService.keyHints = () => readKeyHints()
 planService.unassigned = createUnassignedQuery({ statistics: usageStatistics, catalog: planCatalog, pricingFn: planPricing })
 registerPlanHandlers({ ipcMain, service: planService })
 const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistics,getCycles:async()=>{

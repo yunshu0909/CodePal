@@ -122,3 +122,32 @@
 .plan-page .plan-pop .plan-hint.plan-bad {color:var(--red-fg)}
 .plan-page .plan-pop .plan-pop-clear {height:auto;min-height:0;padding:0;margin-top:8px;border:0;box-shadow:none;background:transparent;font-size:11px;color:var(--blue-fg)}
 .plan-page .plan-pop .plan-pop-clear:hover:not(:disabled) {background:transparent;color:var(--blue-fg);text-decoration:underline}
+
+/* 3.0.0：套餐清单、渠道、未归套餐（沿用上面的卡片、弹层、模型行样式，只补新元素） */
+.plan-page .plan-app-google {--plan-c:var(--ic-blue)}
+.plan-page .plan-app-zhipu {--plan-c:var(--ic-teal)}
+.plan-page .plan-app-kimi {--plan-c:var(--ic-gray)}
+.plan-page .plan-app-minimax {--plan-c:var(--ic-red)}
+.plan-page .plan-app-bailian {--plan-c:var(--ic-orange)}
+.plan-page .plan-app-volcengine {--plan-c:var(--ic-purple)}
+.plan-page .plan-app-qianfan {--plan-c:var(--ic-blue)}
+.plan-page .plan-app-deepseek {--plan-c:var(--ic-teal)}
+.plan-page .plan-app-custom {--plan-c:var(--ic-brown)}
+.plan-page .plan-hd .plan-hd-right { gap: 4px; }
+.plan-page .plan-channel-anchor, .plan-page .plan-add-anchor { position: relative; display: inline-flex; }
+.plan-page .plan-channel-button { font-size: 11px; color: var(--fg-3); }
+.plan-page .plan-channels { margin-top: 4px; font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-page .plan-pop.plan-pop-wide { width: 360px; top: 26px; }
+.plan-page .plan-route-row { display: grid; grid-template-columns: 120px 1fr auto 24px; gap: 6px; align-items: center; margin: 4px 0; }
+.plan-page .plan-route-row select, .plan-page .plan-pop-row select { width: 100%; border: 0; background: transparent; font: inherit; color: inherit; outline: none; }
+.plan-page .plan-route-tail { font-size: 11px; color: var(--fg-3); font-family: var(--num); white-space: nowrap; }
+.plan-page .plan-pop-actions { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px; align-items: center; margin-top: 8px; }
+.plan-page .plan-danger-link { color: var(--red-fg, #d70015); }
+.plan-page .plan-add-menu { width: 300px; top: 30px; right: 0; max-height: 420px; overflow: auto; }
+.plan-page .plan-add-group + .plan-add-group { margin-top: 6px; }
+.plan-page .plan-add-item { display: flex; width: 100%; justify-content: space-between; gap: 8px; text-align: left; }
+.plan-page .plan-add-hint { font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.plan-page .plan-unassigned-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px auto 92px; gap: 8px; align-items: center; }
+.plan-page .plan-unassigned-tokens { font-family: var(--num); color: var(--fg-2); text-align: right; }
+.plan-page .plan-unassigned-row.plan-ambiguous .plan-nm::before { background: var(--ic-orange); }
+.plan-page .plan-assign { font: inherit; font-size: 11px; color: var(--fg-2); background: transparent; border: .5px solid var(--sep, rgba(0,0,0,.15)); border-radius: 6px; padding: 1px 4px; }

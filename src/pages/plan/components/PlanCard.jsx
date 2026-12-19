@@ -1,7 +1,9 @@
 /** Original compact Plan card with independent source/lifecycle states, ended-cycle pricing and missing model prices. @module pages/plan/PlanCard */
 import React, { useCallback, useState } from 'react'
 import Button from '../../../components/Button/Button'
-import { describePlan, formatUSD, monthDay, visibleModels } from '../planPresentation'
+import { currencySymbol, describePlan, formatMoney, monthDay, usageInCurrency, visibleModels } from '../planPresentation'
+import { routeLabel } from '../channels'
+import ChannelPopover from './ChannelPopover'
 import CycleNav from './CycleNav'
 import CyclePricePopover from './CyclePricePopover'
 import ModelPricePopover from './ModelPricePopover'
@@ -29,8 +31,19 @@ export default function PlanCard({
   onRefreshPrice,
   onSaveLocalPrice,
   onClearLocalPrice,
+  currency = 'USD',
+  templateId = planId,
+  catalogPlan = null,
+  keyHints = [],
+  onSavePlan,
+  onRemovePlan,
 }) {
   const [settings, setSettings] = useState(false)
+  const [channels, setChannels] = useState(false)
+  const closeChannels = useCallback(() => setChannels(false), [])
+  // 人民币套餐：等价 API 费用按汇率换成人民币，和订阅费同币种比
+  const money = (value) => formatMoney(value, currency)
+  const shownUsage = usageInCurrency(usage, currency)
   // 同一时间只开一个模型价格弹层，按模型 key 记
   const [pricing, setPricing] = useState(null)
   const close = useCallback(() => setSettings(false), [])
@@ -38,21 +51,26 @@ export default function PlanCard({
   const view = describePlan({
     plan,
     cycle,
-    usage,
+    usage: shownUsage,
     today,
     loading,
     error,
+    currency,
   })
   const unset = view.state === 'unset'
   const rows = visibleModels(view.models, view.total)
   const history = view.state === 'history'
   const icon =
-    planId === 'claude' ? (
+    templateId === 'claude' ? (
       <path d="M3 12 8 3l5 9M5 9h6" />
     ) : (
-      <>
-        <path d="M4 5l4-2 4 2v6l-4 2-4-2zM8 3v10M4 5l4 2 4-2" />
-      </>
+      templateId === 'codex' ? (
+        <>
+          <path d="M4 5l4-2 4 2v6l-4 2-4-2zM8 3v10M4 5l4 2 4-2" />
+        </>
+      ) : (
+        <path d="M3 13h10M5 10.5V6M8 10.5V3.5M11 10.5V8" />
+      )
     )
   const progressClass =
     view.state === 'expired'
@@ -70,15 +88,25 @@ export default function PlanCard({
     >
       <div className="plan-hd" data-testid="plan-card-header">
         <b>
-          <span className={`plan-app plan-app-${planId}`}>
+          <span className={`plan-app plan-app-${templateId}`}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               {icon}
             </svg>
           </span>
           {name}
-          <span className="plan-type">{metadata?.type || '未知'}</span>
+          {(templateId === 'claude' || templateId === 'codex') && <span className="plan-type">{metadata?.type || '未知'}</span>}
         </b>
-        <span>
+        <span className="plan-hd-right">
+          {catalogPlan && onSavePlan && (
+            <span className="plan-channel-anchor">
+              <Button variant="ghost" size="sm" className="plan-channel-button" aria-label={`${name} 的渠道`} onClick={() => setChannels((old) => !old)}>
+                渠道 {catalogPlan.routes.length}
+              </Button>
+              {channels && (
+                <ChannelPopover plan={catalogPlan} keyHints={keyHints} onSave={onSavePlan} onRemove={() => { setChannels(false); onRemovePlan?.() }} onClose={closeChannels} />
+              )}
+            </span>
+          )}
           {view.badge && (
             <span
               className={`plan-tag np-tag ${view.state === 'expired' ? 'plan-dead np-tag--red' : view.warning ? 'plan-warn np-tag--orange' : 'plan-muted np-tag--gray'}`}
@@ -88,6 +116,11 @@ export default function PlanCard({
           )}
         </span>
       </div>
+      {catalogPlan && (
+        <div className="plan-channels" data-testid="plan-channels" title="这些渠道的用量算进这张卡">
+          {catalogPlan.routes.length ? catalogPlan.routes.map(routeLabel).join('，') : '还没设渠道'}
+        </div>
+      )}
       <div className="plan-top" data-testid="plan-card-number-region">
         <div className="plan-xw">
           <span
@@ -114,18 +147,20 @@ export default function PlanCard({
                   aria-label={`${name} 订阅设置`}
                   onClick={() => setSettings((old) => !old)}
                 >
-                  {unset ? '设置' : loading ? '$00' : formatUSD(cycle.price)}
+                  {unset ? '设置' : loading ? currencySymbol(currency) + '00' : money(cycle.price)}
                 </Button>
                 {view.estimated && !loading && <span className="plan-est">推算</span>}
                 {settings &&
                   (history ? (
                     <CyclePricePopover
+                      currency={currency}
                       cycle={cycle}
                       onSave={(price) => onSaveCyclePrice(cycle.id, price)}
                       onClose={close}
                     />
                   ) : (
                     <PlanSettingsPopover
+                      currency={currency}
                       planId={planId}
                       name={name}
                       plan={plan}
@@ -140,7 +175,7 @@ export default function PlanCard({
             <tr>
               <td>等价 API</td>
               <td>
-                <span>{loading && !unset ? '$0,000' : formatUSD(view.total)}</span>
+                <span>{loading && !unset ? currencySymbol(currency) + '0,000' : money(view.total)}</span>
               </td>
             </tr>
             {!unset && (
@@ -224,7 +259,7 @@ export default function PlanCard({
                     }}
                   />
                 </span>
-                <span className="plan-v">$000</span>
+                <span className="plan-v">{currencySymbol(currency)}000</span>
               </div>
             ))}
           </div>
@@ -256,7 +291,7 @@ export default function PlanCard({
                         aria-label={`${row.name} 价格`}
                         onClick={() => setPricing((old) => (old === row.key ? null : row.key))}
                       >
-                        {formatUSD(row.cost)}
+                        {money(row.cost)}
                       </Button>
                       {pricing === row.key && (
                         <ModelPricePopover
@@ -269,14 +304,17 @@ export default function PlanCard({
                       )}
                     </>
                   ) : (
-                    formatUSD(row.cost)
+                    money(row.cost)
                   )}
                 </span>
               </div>
             ))}
           </div>
         ) : view.total === 0 ? (
-          <div className="plan-empty">{usage?.missingSource ? `没有找到 ${name} 的本地记录` : '本周期还没有用量'}</div>
+          <div className="plan-empty">
+            {usage?.missingSource ? `没有找到 ${name} 的本地记录` : '本周期还没有用量'}
+            {catalogPlan && !catalogPlan.routes.length ? ' · 还没设渠道' : ''}
+          </div>
         ) : null)}
     </section>
   )

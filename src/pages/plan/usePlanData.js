@@ -16,14 +16,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pageMemory, useRemember } from '../../store/pageMemory';
-const IDS = ['claude', 'codex'],
-  NAMES = {
-    claude: 'Claude Code',
-    codex: 'Codex'
-  };
-const empty = planId => ({
+// 3.0.0 起套餐由清单决定；没给清单时是升级前的两张卡
+const DEFAULT_PLANS = [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }];
+const empty = (planId, name) => ({
   planId,
-  name: NAMES[planId],
+  name,
   plan: {
     version: 0,
     cycles: [],
@@ -48,35 +45,34 @@ const recall = card => ({
 });
 /** 一张卡是不是读完整了：没设订阅，或设了且有数字 */
 const complete = card => !card.loading && (!card.cycle || Boolean(card.usage));
-/** @param {Function} notify Existing Toast callback. @returns {object} Ordered cards with trusted IPC callbacks. */
-export default function usePlanData(notify) {
+/**
+ * @param {Function} notify Existing Toast callback.
+ * @param {Array<{id: string, name: string}>} [plans] 套餐清单（顺序即卡片顺序）；清单变了由调用方换 key 重挂
+ * @returns {object} Ordered cards with trusted IPC callbacks.
+ */
+export default function usePlanData(notify, plans = DEFAULT_PLANS) {
+  const IDS = plans.map(p => p.id);
+  const NAMES = Object.fromEntries(plans.map(p => [p.id, p.name]));
   const memory = pageMemory('plan');
-  const [cards, setCards] = useState(() => memory.value ? memory.value.map(recall) : IDS.map(empty));
+  // 上次记住的卡只认还在清单里的；清单里新加的用空卡补上，顺序按清单
+  const remembered = Array.isArray(memory.value) ? Object.fromEntries(memory.value.filter(c => IDS.includes(c.planId)).map(c => [c.planId, c])) : {};
+  const [cards, setCards] = useState(() => IDS.map(id => remembered[id] ? { ...recall(remembered[id]), name: NAMES[id] } : empty(id, NAMES[id])));
   // 切回时上次读完整的卡：这次的新数字出来之前先照它显示；出来了、或页里动手了就放掉
-  const held = useRef(memory.value ? Object.fromEntries(memory.value.map(recall).filter(complete).map(c => [c.planId, c])) : {});
+  const held = useRef(Object.fromEntries(Object.values(remembered).map(recall).filter(complete).map(c => [c.planId, c])));
   const release = id => {
     delete held.current[id];
   };
   const state = useRef(cards),
     alive = useRef(false),
-    seq = useRef({
-      claude: 0,
-      codex: 0
-    }),
-    reads = useRef({
-      claude: 0,
-      codex: 0
-    }),
-    writes = useRef({
-      claude: Promise.resolve(),
-      codex: Promise.resolve()
-    });
+    seq = useRef(Object.fromEntries(IDS.map(id => [id, 0]))),
+    reads = useRef(Object.fromEntries(IDS.map(id => [id, 0]))),
+    writes = useRef(Object.fromEntries(IDS.map(id => [id, Promise.resolve()])));
   const refreshRef = useRef(null);
-  const metadataReady = useRef({ claude: false, codex: false });
+  const metadataReady = useRef(Object.fromEntries(IDS.map(id => [id, false])));
   // 本页自己的写入存出来的账本版本：看着的那一版之后只多了这些，就不算账本在别处变过
-  const ownVersions = useRef({ claude: new Set(), codex: new Set() });
+  const ownVersions = useRef(Object.fromEntries(IDS.map(id => [id, new Set()])));
   // 正在进行的账本读取：写入轮到时先等它回来，按读到的账本提交
-  const pendingRead = useRef({ claude: null, codex: null });
+  const pendingRead = useRef(Object.fromEntries(IDS.map(id => [id, null])));
   const toast = useRef(notify);
   toast.current = notify;
   const patch = useCallback((id, fn) => {
