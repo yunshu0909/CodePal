@@ -45,11 +45,16 @@ function createBackgroundUsageService({ homeDir = os.homedir(), env: givenEnv } 
     const background = await realDirectory(root)
     if (!background) return { background: null, primary: null }
     const primary = await realDirectory(primaryRoot)
-    return { background: background === primary ? null : background, primary }
+    // CLAUDE_CONFIG_DIR 指到后台隔离目录时两边是同一目录：只按后台身份算一次，主来源那边当没有（Astra 1-5）
+    return { background, primary: background === primary ? null : primary, same: background === primary }
   }
   return {
     async status() {
       return (await roots()).background ? 'present' : 'missing'
+    },
+    /** @returns {Promise<boolean>} Claude 主目录就是后台目录（主来源要当没有，免得算两次） */
+    async coversPrimary() {
+      return (await roots()).same === true
     },
     async scan(start, end, options = {}) {
       const { background, primary } = await roots()

@@ -36,6 +36,10 @@ function api(overrides = {}) {
       return { success: true, data: catalog }
     }),
     removePlan: vi.fn(async () => ({ success: true, data: catalog })),
+    assignChannel: vi.fn(async ({ planId, source, provider }) => {
+      catalog = { ...catalog, plans: catalog.plans.map((p) => ({ ...p, routes: [...p.routes.filter((r) => !(r.pinned && r.source === source && r.provider === provider)), ...(p.id === planId ? [{ pinned: true, source, provider }] : [])] })) }
+      return { success: true, data: catalog }
+    }),
     ...overrides,
   }
   return window.electronAPI
@@ -90,8 +94,9 @@ it('未归套餐卡按渠道列出，小额保留两位小数；选「归到」�
   expect(within(card).getByText('CodePal 后台调用 · 智谱')).toBeVisible()
   expect(within(card).getByText('待确认')).toBeVisible()
   fireEvent.change(within(card).getByLabelText('把 agy · Google 归到'), { target: { value: 'claude' } })
-  await waitFor(() => expect(electron.updatePlan).toHaveBeenCalled())
-  expect(electron.updatePlan.mock.calls[0][0]).toEqual({ planId: 'claude', routes: [{ source: 'claude', provider: 'anthropic' }, { source: 'agy', provider: 'google' }] })
+  await waitFor(() => expect(electron.assignChannel).toHaveBeenCalled())
+  expect(electron.assignChannel.mock.calls[0][0]).toEqual({ planId: 'claude', source: 'agy', provider: 'google' })
+  await waitFor(() => expect(screen.getAllByTestId('plan-channels')[0]).toHaveTextContent('agy · Google · 指定'))
 })
 
 it('连着把两条渠道归到同一张卡：两条都留下，不互相覆盖（Helium 1-4）', async () => {
@@ -105,8 +110,8 @@ it('连着把两条渠道归到同一张卡：两条都留下，不互相覆盖�
   await within(card).findByText('dsh · DeepSeek')
   fireEvent.change(within(card).getByLabelText('把 agy · Google 归到'), { target: { value: 'claude' } })
   fireEvent.change(within(card).getByLabelText('把 dsh · DeepSeek 归到'), { target: { value: 'claude' } })
-  await waitFor(() => expect(electron.updatePlan).toHaveBeenCalledTimes(2))
-  expect(electron.updatePlan.mock.calls[1][0].routes).toEqual([{ source: 'claude', provider: 'anthropic' }, { source: 'agy', provider: 'google' }, { source: 'dsh', provider: 'deepseek' }])
+  await waitFor(() => expect(electron.assignChannel).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.getAllByTestId('plan-channels')[0]).toHaveTextContent('agy · Google · 指定，dsh · DeepSeek · 指定'))
 })
 
 it('移走套餐：确认后对话框关上（Helium 1-2）', async () => {

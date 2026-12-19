@@ -37,4 +37,29 @@ function createPlanDailySummaryService({ statistics, catalog } = {}) {
     },
   }
 }
-module.exports = { createPlanDailySummaryService }
+/**
+ * 某张卡按渠道规则能归到的最早用量日（北京日期）：给新加的套餐回填历史周期、提示「记录从某天起」（Astra 1-3）。
+ * 升级前的 claude / codex 两张卡沿用按来源探测（口径不变）。
+ * @param {{statistics: object, catalog: object, nowFn?: Function}} deps
+ * @returns {(planId: string) => Promise<string|null>}
+ */
+function createPlanEarliest({ statistics, catalog, nowFn = () => new Date() }) {
+  return async (planId) => {
+    if (planId === 'claude' || planId === 'codex') return statistics.getSourceEarliestDate(planId)
+    const plans = catalog.list().plans
+    if (!plans.some((p) => p.id === planId)) return null
+    const start = await statistics.getEarliestDate()
+    if (!start) return null
+    const today = new Date(nowFn().getTime() + 8 * 3600000).toISOString().slice(0, 10)
+    const end = new Date(Date.parse(today + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10)
+    if (start >= end) return null
+    const range = await statistics.getRangeRecords(start, end)
+    let first = null
+    for (const record of routeRecords(range.records, plans).byPlan.get(planId) || []) {
+      const time = Date.parse(record.timestamp)
+      if (Number.isFinite(time) && (first === null || time < first)) first = time
+    }
+    return first === null ? null : new Date(first + 8 * 3600000).toISOString().slice(0, 10)
+  }
+}
+module.exports = { createPlanDailySummaryService, createPlanEarliest }

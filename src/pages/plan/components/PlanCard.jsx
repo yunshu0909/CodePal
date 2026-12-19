@@ -37,6 +37,7 @@ export default function PlanCard({
   keyHints = [],
   onSavePlan,
   onRemovePlan,
+  currencyLocked = false,
 }) {
   const [settings, setSettings] = useState(false)
   const [channels, setChannels] = useState(false)
@@ -103,7 +104,7 @@ export default function PlanCard({
                 渠道 {catalogPlan.routes.length}
               </Button>
               {channels && (
-                <ChannelPopover plan={catalogPlan} keyHints={keyHints} onSave={onSavePlan} onRemove={() => { setChannels(false); onRemovePlan?.() }} onClose={closeChannels} />
+                <ChannelPopover plan={catalogPlan} currencyLocked={currencyLocked} keyHints={keyHints} onSave={onSavePlan} onRemove={() => { setChannels(false); onRemovePlan?.() }} onClose={closeChannels} />
               )}
             </span>
           )}

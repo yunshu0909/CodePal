@@ -42,6 +42,7 @@ export const providerLabel = (id) => PROVIDER_LABELS[id] || id || '任意供应�
 export function routeLabel(route) {
   const parts = [route?.source ? sourceLabel(route.source) : '任意工具', route?.provider ? providerLabel(route.provider) : '任意供应商']
   if (route?.modelPrefix) parts.push(`${route.modelPrefix}…`)
+  if (route?.pinned) parts.push('指定')
   return parts.join(' · ')
 }
 

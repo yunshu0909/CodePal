@@ -41,6 +41,11 @@ const shortText = (text, max) => (typeof text === 'string' ? text.trim().slice(0
 function cleanRoute(route) {
   if (!route || typeof route !== 'object' || Array.isArray(route)) return null
   const out = {}
+  // 用户在「未归套餐」里手动归到这张卡的渠道，优先于自动规则
+  if (route.pinned !== undefined) {
+    if (typeof route.pinned !== 'boolean') return null
+    if (route.pinned) out.pinned = true
+  }
   if (route.source !== undefined) {
     if (!SOURCE_IDS.includes(route.source)) return null
     out.source = route.source
@@ -51,7 +56,7 @@ function cleanRoute(route) {
     if (!value || !/^[a-z0-9._/-]+$/.test(value)) return null
     out[key] = value
   }
-  return Object.keys(out).length ? out : null
+  return out.source || out.provider || out.modelPrefix ? out : null
 }
 
 /** @returns {object} 升级前的默认清单 */
@@ -72,11 +77,24 @@ function checkCatalog(stored) {
       plan.routes.some((route) => !cleanRoute(route))) throw Error('INVALID_CATALOG')
     ids.add(plan.id)
   }
+  // 移走的套餐留个底（id、名字、币种、渠道），从同一模板加回来时接上原账本
+  if (stored.archived !== undefined) {
+    if (!Array.isArray(stored.archived) || stored.archived.length > MAX_PLANS) throw Error('INVALID_CATALOG')
+    for (const plan of stored.archived) {
+      if (!plan || !validPlanIdShape(plan.id) || ids.has(plan.id) || !TEMPLATES[plan.templateId] || !['USD', 'CNY'].includes(plan.currency) ||
+        !Array.isArray(plan.routes) || plan.routes.some((route) => !cleanRoute(route))) throw Error('INVALID_CATALOG')
+      ids.add(plan.id)
+    }
+  }
   return stored
 }
 
-/** @param {{store: object, idFn?: Function}} deps electron-store 与可注入的 id 生成 @returns {object} 清单服务 */
-function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().replace(/-/g, '').slice(0, 16) }) {
+/**
+ * @param {{store: object, idFn?: Function, hasCyclesFn?: (id: string) => boolean}} deps
+ *   electron-store、可注入的 id 生成、某套餐账本里有没有周期（有就不许改币种）
+ * @returns {object} 清单服务
+ */
+function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().replace(/-/g, '').slice(0, 16), hasCyclesFn = () => false }) {
   let queue = Promise.resolve()
   const serialize = (fn) => {
     const result = queue.then(fn)
@@ -107,8 +125,17 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
       if (catalog.plans.length >= MAX_PLANS) throw Error('TOO_MANY_PLANS')
       const currency = input.currency === undefined ? template.currency : input.currency
       if (!['USD', 'CNY'].includes(currency)) throw Error('INVALID_CURRENCY')
-      // 升级前两张卡删掉后再加回来，用回原 id，旧账本接得上
-      const legacyId = (input.templateId === 'claude' || input.templateId === 'codex') && !catalog.plans.some((p) => p.id === input.templateId) ? input.templateId : null
+      // 同一模板之前移走过：接回最近移走的那张（原 id、名字、币种、渠道），旧账本接得上（Astra 1-2）
+      const archived = catalog.archived || []
+      const index = archived.map((p) => p.templateId).lastIndexOf(input.templateId)
+      if (index >= 0 && input.currency === undefined && input.name === undefined) {
+        const [restored] = archived.splice(index, 1)
+        catalog.archived = archived
+        catalog.plans.push(restored)
+        return save(catalog)
+      }
+      // 升级前两张卡删掉后再加回来，用回原 id
+      const legacyId = (input.templateId === 'claude' || input.templateId === 'codex') && !catalog.plans.some((p) => p.id === input.templateId) && !archived.some((p) => p.id === input.templateId) ? input.templateId : null
       const plan = { id: legacyId || idFn(), templateId: input.templateId, name: shortText(input.name, 40) || template.name, currency, routes: structuredClone(template.routes) }
       if (catalog.plans.some((p) => p.id === plan.id)) throw Error('INVALID_PLAN')
       catalog.plans.push(plan)
@@ -117,9 +144,10 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
     /** @param {string} id @returns {Promise<object>} 从清单移走；账本数据保留，加回同 id 时还在 */
     remove: (id) => serialize(async () => {
       const catalog = load()
-      const next = catalog.plans.filter((plan) => plan.id !== id)
-      if (next.length === catalog.plans.length) throw Error('INVALID_PLAN')
-      return save({ ...catalog, plans: next })
+      const removed = catalog.plans.find((plan) => plan.id === id)
+      if (!removed) throw Error('INVALID_PLAN')
+      const archived = [...(catalog.archived || []), removed].slice(-MAX_PLANS)
+      return save({ ...catalog, plans: catalog.plans.filter((plan) => plan.id !== id), archived })
     }),
     /** @param {string} id @param {{name?: string, currency?: string, routes?: Array<object>}} patch @returns {Promise<object>} */
     update: (id, patch) => serialize(async () => {
@@ -131,8 +159,10 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
         if (!name) throw Error('INVALID_NAME')
         plan.name = name
       }
-      if (patch?.currency !== undefined) {
+      if (patch?.currency !== undefined && patch.currency !== plan.currency) {
         if (!['USD', 'CNY'].includes(patch.currency)) throw Error('INVALID_CURRENCY')
+        // 已经填过订阅费的套餐不许改币种：周期价格只是数字，改了币种历史就全按新币种读错了（Astra 1-10）
+        if (hasCyclesFn(id)) throw Error('CURRENCY_LOCKED')
         plan.currency = patch.currency
       }
       if (patch?.routes !== undefined) {
@@ -141,6 +171,21 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
         if (routes.some((route) => !route)) throw Error('INVALID_ROUTES')
         plan.routes = routes
       }
+      return save(catalog)
+    }),
+    /**
+     * 「未归套餐」里把一条渠道手动归到某张卡：别的卡上同一渠道的手动指定一并去掉，保证只归这一张（Astra 1-8）。
+     * @param {string} id @param {{source: string, provider?: string}} route @returns {Promise<object>}
+     */
+    assign: (id, route) => serialize(async () => {
+      const catalog = load()
+      const target = catalog.plans.find((p) => p.id === id)
+      const clean = cleanRoute({ source: route?.source, ...(route?.provider ? { provider: route.provider } : {}), pinned: true })
+      if (!target || !clean || !clean.source) throw Error('INVALID_ROUTES')
+      const same = (r) => r.pinned && r.source === clean.source && (r.provider || '') === (clean.provider || '') && !r.modelPrefix
+      for (const plan of catalog.plans) plan.routes = plan.routes.filter((r) => !same(r))
+      if (target.routes.length >= MAX_ROUTES) throw Error('INVALID_ROUTES')
+      target.routes.push(clean)
       return save(catalog)
     }),
   }

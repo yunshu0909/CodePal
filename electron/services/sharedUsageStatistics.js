@@ -141,6 +141,7 @@ function createSharedUsageStatistics({
   const primaryStatus =
     sourceStatusFn ||
     (async (id) => {
+      if (id === 'claude' && background?.coversPrimary && (await background.coversPrimary())) return 'missing'
       try {
         const s = await fs.stat(sourcePath(homeDir, id, toolEnv))
         if (!s.isDirectory()) throw Error('SOURCE_NOT_DIRECTORY')
@@ -290,7 +291,7 @@ function createSharedUsageStatistics({
     if (discoveryPromise) return discoveryPromise
     discoveryPromise = (async () => {
       if (!earliestDate) {
-        earliestDate = await (earliestFn || (() => findEarliestLogDate({ homeDir })))()
+        earliestDate = await (earliestFn || (() => findEarliestLogDate({ homeDir, env: toolEnv })))()
         const stored = await storage.list()
         const legacyDir = path.join(homeDir, '.ai-workbench', 'daily-stats')
         let archived = []
@@ -322,6 +323,15 @@ function createSharedUsageStatistics({
         if (archived.length) {
           const key = stored.find((k) => archived.includes(k))
           if (key) earliestDate = !earliestDate || key < earliestDate ? key : earliestDate
+        }
+      }
+      // 升级前没读 CLAUDE_CONFIG_DIR / CODEX_HOME：已有最早日也按有效目录再探一次主来源，取更早的（Astra 1-4）
+      if (!earliestFn && earliestDate && extraIds.length) {
+        try {
+          const primary = await findEarliestLogDate({ homeDir, env: toolEnv })
+          if (validDay(primary) && primary < earliestDate) earliestDate = primary
+        } catch {
+          /* 只是导航提示，读不了不挡 */
         }
       }
       let backgroundHintFailed = false

@@ -50,7 +50,9 @@ it('TC-001 BACKGROUND_SCAN missing directory is zero, realpath alias counts once
   write(d.main, 'a', [row('one', 10)])
   fs.mkdirSync(path.dirname(d.bg), { recursive: true })
   fs.symlinkSync(d.main, d.bg)
-  expect(await d.service.scan(start, end)).toEqual([])
+  // 3.0.0（Astra 1-5）：同一目录只按后台身份算一次，主来源那边由 coversPrimary 告诉共享统计当没有
+  expect((await d.service.scan(start, end)).map(r => r.input)).toEqual([10])
+  expect(await d.service.coversPrimary()).toBe(true)
   fs.unlinkSync(d.bg)
   fs.writeFileSync(d.bg, 'not a directory')
   await expect(d.service.status()).rejects.toThrow()

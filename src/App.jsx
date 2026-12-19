@@ -48,21 +48,23 @@ export default function App() {
   // 应用更新状态：由主进程统一检查并推送，渲染层只负责展示
   const [appUpdateState, setAppUpdateState] = useState(INITIAL_APP_UPDATE_STATE)
 
-  // 启动时异步加载最新 pricing 覆盖 import 的默认值
+  // 启动时、以及每次切页时异步加载最新 pricing 覆盖 import 的默认值（含订阅页里自填的价格，切回用量页就用上）
   // 失败静默，不影响应用运行（会 fallback 到打包的 pricing.json）
+  const [, setPricingRevision] = useState(0)
   useEffect(() => {
     const loadRemotePricing = async () => {
       try {
         const result = await window.electronAPI.getPricingRegistry()
         if (result?.success && result.registry) {
           setPricingOverride(result.registry)
+          setPricingRevision((n) => n + 1)
         }
       } catch (error) {
         console.warn('[cost] getPricingRegistry failed:', error?.message || error)
       }
     }
     loadRemotePricing()
-  }, [])
+  }, [activeModule])
 
   /**
    * 处理模块切换

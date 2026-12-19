@@ -5,9 +5,9 @@ import SegmentedControl from '../../../components/SegmentedControl/SegmentedCont
 import { formatToken, getGoalStatus, getModelRows, getSourceRows } from '../calendarUtils'
 import { calculateCosts, formatCost } from '../../../store/costCalculator'
 
-/** @param {object} models 当天按模型的 Token @returns {number|null} 折合美元；一个都没价格时为 null */
-export function dayCost(models) {
-  return calculateCosts(Object.entries(models || {}).map(([name, v]) => ({ name, ...v }))).totalCost
+/** @param {object} models 当天按模型的 Token @param {string} date 北京日期（按当天生效价算） @returns {number|null} 折合美元；一个都没价格时为 null */
+export function dayCost(models, date) {
+  return calculateCosts(Object.entries(models || {}).map(([name, v]) => ({ name, ...v })), date).totalCost
 }
 
 /** @param {object} props @returns {JSX.Element|null} */
@@ -16,7 +16,7 @@ export default function DayDetail({ date, day, today, target }) {
   if (!day || day.status !== 'ready') return null
   const status = getGoalStatus(day.total, target),
     rows = view === 'source' && day.sources ? getSourceRows(day.sources) : getModelRows(day.models)
-  const cost = dayCost(day.models)
+  const cost = dayCost(day.models, date)
   return (
     <section className="uc-card np-card uc-detail" data-testid="day-detail" aria-label="选中日模型构成">
       {target > 0 && day.total > 0 && <DayRing total={day.total} target={target} size={64} showPercent />}

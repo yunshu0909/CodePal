@@ -27,7 +27,7 @@ function PlanCards({ catalog, keyHints, onChanged }) {
       result = await window.electronAPI.updatePlan({ planId, ...patch })
     } catch {}
     if (!result?.success) {
-      notifyToast({ message: '套餐设置没保存上', type: 'error' })
+      notifyToast({ message: result?.error === 'CURRENCY_LOCKED' ? '已经填过订阅费，币种不能改；要换币种请新加一张卡' : '套餐设置没保存上', type: 'error' })
       return { success: false }
     }
     notifyToast({ message: '套餐设置已保存', type: 'success' })
@@ -37,7 +37,7 @@ function PlanCards({ catalog, keyHints, onChanged }) {
   const removePlan = useCallback((plan) => {
     confirmDialog({
       title: `从列表移走「${plan.name}」？`,
-      description: '只是不再显示这张卡，已经填的订阅费和周期都留着；以后从同一个模板加回来可以接上。',
+      description: '只是不再显示这张卡，已经填的订阅费、周期和渠道都留着；以后从同一个模板加回来会接上最近移走的那张。',
       confirmText: '移走',
       danger: true,
       onConfirm: async () => {
@@ -67,6 +67,7 @@ function PlanCards({ catalog, keyHints, onChanged }) {
             currency={plan?.currency || 'USD'}
             templateId={plan?.templateId || card.planId}
             catalogPlan={plan?.routes ? plan : null}
+            currencyLocked={Boolean(card.plan?.cycles?.length)}
             keyHints={keyHints}
             onSavePlan={(patch) => savePlan(card.planId, patch)}
             onRemovePlan={() => plan && removePlan(plan)}
@@ -121,11 +122,10 @@ export default function PlanManagementPage() {
     const run = async () => {
       const plan = catalogRef.current?.plans.find((p) => p.id === planId)
       if (!plan) return
-      const same = (r) => r.source === route.source && r.provider === route.provider && !r.modelPrefix
-      if (plan.routes.some(same)) return
+      // 主进程原子地把这条渠道「指定」给这张卡，并去掉别的卡上的同一指定，归属唯一
       let result = null
       try {
-        result = await window.electronAPI.updatePlan({ planId, routes: [...plan.routes, route] })
+        result = await window.electronAPI.assignChannel({ planId, source: route.source, ...(route.provider ? { provider: route.provider } : {}) })
       } catch {}
       if (!result?.success) {
         notifyToast({ message: '没归上，再试一次', type: 'error' })

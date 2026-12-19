@@ -29,16 +29,13 @@ export default function UsageCalendar({
     !loading && !error && !Object.values(days).some((d) => d.status === 'ready' && d.total > 0) && !data?.failedDays
   const monthTarget = target * getMonthDays(month),
     failed = data?.failedDays || 0
-  // 本月折合 API 费用：把每天按模型的 Token 合起来按价格表算；一个模型都没价格时不显示
-  const monthModels = {}
-  for (const d of Object.values(days)) {
+  // 本月折合 API 费用：逐天按当天生效价算再相加（调价日前后各按各的价，Astra 1-9）；一天都没价格时不显示
+  let monthCost = null
+  for (const [key, d] of Object.entries(days)) {
     if (d.status !== 'ready') continue
-    for (const [name, v] of Object.entries(d.models || {})) {
-      const m = (monthModels[name] ||= { name, input: 0, output: 0, cacheRead: 0, cacheCreate: 0 })
-      for (const f of ['input', 'output', 'cacheRead', 'cacheCreate']) m[f] += Number(v[f]) || 0
-    }
+    const cost = calculateCosts(Object.entries(d.models || {}).map(([name, v]) => ({ name, ...v })), key).totalCost
+    if (cost !== null) monthCost = (monthCost || 0) + cost
   }
-  const monthCost = calculateCosts(Object.values(monthModels)).totalCost
   return (
     <>
       <div className="uc-month-heading">

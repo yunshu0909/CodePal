@@ -10,18 +10,18 @@ import usePopoverDismiss from '../../../hooks/usePopoverDismiss'
 import { SOURCE_LABELS, PROVIDER_LABELS, familyOf, tailsForRoute } from '../channels'
 
 /** @param {object} props @returns {JSX.Element} */
-export default function ChannelPopover({ plan, keyHints = [], onSave, onRemove, onClose }) {
+export default function ChannelPopover({ plan, keyHints = [], onSave, onRemove, onClose, currencyLocked = false }) {
   const [name, setName] = useState(plan.name)
   const [currency, setCurrency] = useState(plan.currency)
-  const [routes, setRoutes] = useState(() => plan.routes.map((r) => ({ source: r.source || '', provider: r.provider || '', modelPrefix: r.modelPrefix || '' })))
+  const [routes, setRoutes] = useState(() => plan.routes.map((r) => ({ source: r.source || '', provider: r.provider || '', modelPrefix: r.modelPrefix || '', pinned: r.pinned === true })))
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const root = useRef(null)
   const dismissed = usePopoverDismiss(root, onClose)
   const setRoute = (index, patch) => setRoutes((old) => old.map((r, i) => (i === index ? { ...r, ...patch } : r)))
   const cleaned = routes
-    .map((r) => Object.fromEntries(Object.entries({ source: r.source, provider: r.provider.trim().toLowerCase(), modelPrefix: r.modelPrefix.trim().toLowerCase() }).filter(([, v]) => v)))
-    .filter((r) => Object.keys(r).length)
+    .map((r) => ({ ...Object.fromEntries(Object.entries({ source: r.source, provider: r.provider.trim().toLowerCase(), modelPrefix: r.modelPrefix.trim().toLowerCase() }).filter(([, v]) => v)), ...(r.pinned ? { pinned: true } : {}) }))
+    .filter((r) => r.source || r.provider || r.modelPrefix)
   const badProvider = routes.some((r) => r.provider.trim() && !/^[a-z0-9._/-]+$/i.test(r.provider.trim()))
   async function save() {
     if (busy || dismissed.current || !name.trim() || badProvider) return
@@ -73,7 +73,7 @@ export default function ChannelPopover({ plan, keyHints = [], onSave, onRemove, 
       <label className="plan-pop-row">
         <span>币种</span>
         <div className="plan-in np-in">
-          <select aria-label="币种" value={currency} disabled={busy} onChange={(e) => setCurrency(e.target.value)}>
+          <select aria-label="币种" value={currency} disabled={busy || currencyLocked} title={currencyLocked ? '已经填过订阅费，币种不能改；要换币种请新加一张卡' : undefined} onChange={(e) => setCurrency(e.target.value)}>
             <option value="USD">美元 $</option>
             <option value="CNY">人民币 ¥</option>
           </select>
@@ -95,7 +95,7 @@ export default function ChannelPopover({ plan, keyHints = [], onSave, onRemove, 
             <div className="plan-in np-in">
               <input aria-label={`第 ${index + 1} 条的供应商`} list="plan-provider-options" placeholder="任意供应商" value={route.provider} disabled={busy} onChange={(e) => setRoute(index, { provider: e.target.value })} />
             </div>
-            <span className="plan-route-tail" title="这条渠道现在配的 key 的尾号，只作提示">{tails.length ? `key …${tails.join(' / …')}` : ''}</span>
+            <span className="plan-route-tail" title="这条渠道现在配的 key 的尾号，只作提示">{route.pinned ? '指定 ' : ''}{tails.length ? `key …${tails.join(' / …')}` : ''}</span>
             <Button variant="ghost" size="sm" aria-label={`删掉第 ${index + 1} 条`} disabled={busy} onClick={() => setRoutes((old) => old.filter((_, i) => i !== index))}>
               ×
             </Button>

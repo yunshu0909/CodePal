@@ -48,7 +48,7 @@ const { createDshWorkerRunner } = require('./services/dshUsageWorkerClient')
 const { registerPricingRegistryHandlers } = require('./handlers/registerPricingRegistryHandlers')
 const { registerPlanHandlers, isReservedPlanKey } = require('./ipc/registerPlanHandlers')
 const { createPlanStoreService } = require('./services/plan/planStoreService')
-const { createPlanDailySummaryService } = require('./services/plan/planDailySummaryService')
+const { createPlanDailySummaryService, createPlanEarliest } = require('./services/plan/planDailySummaryService')
 const { createSharedUsageStatistics } = require('./services/sharedUsageStatistics')
 const { createUsageStatisticsScheduler } = require('./services/usageStatisticsScheduler')
 const { configureSharedStatistics } = require('./services/dailySummaryService')
@@ -72,18 +72,25 @@ const { drainConfigQueue } = require('./services/codexConfigOwner')
 
 const store = new Store()
 // usageStatistics 在下方创建；earliestFn 只在读取账本时才调用，届时已就绪
-const planLedger = createPlanStoreService({ store, metadataFn: readPlanMetadata, earliestFn: id => usageStatistics.getSourceEarliestDate(id) })
+// 每张卡能归到的最早用量日（新套餐按渠道规则算）；planCatalog 在下面创建，调用时已就绪
+const planEarliest = id => planEarliestFn(id)
+const planLedger = createPlanStoreService({ store, metadataFn: readPlanMetadata, earliestFn: planEarliest })
 const usageStatistics = createSharedUsageStatistics()
 configureSharedStatistics(usageStatistics)
 // 套餐清单（3.0.0）：有哪些套餐、按哪些渠道归用量
-const planCatalog = createPlanCatalogService({ store })
+const planCatalog = createPlanCatalogService({
+  store,
+  // 账本里有周期的套餐不许改币种（历史订阅费按当时币种记的）
+  hasCyclesFn: (id) => Boolean(store.get('planLedgerV1')?.plans?.[id]?.cycles?.length),
+})
 const planDaily = createPlanDailySummaryService({ statistics: usageStatistics, catalog: planCatalog })
+const planEarliestFn = createPlanEarliest({ statistics: usageStatistics, catalog: planCatalog })
 const planPriceOverrides = createPlanPriceOverrideService({ store })
 const planPricing = () => getEffectivePricing(undefined, undefined, planPriceOverrides.list())
 const planService = {
   ...planLedger,
   catalog: planCatalog,
-  query: createPlanUsageQuery({ ledger: planLedger, daily: planDaily, pricingFn: planPricing, earliestFn: id => usageStatistics.getSourceEarliestDate(id) }),
+  query: createPlanUsageQuery({ ledger: planLedger, daily: planDaily, pricingFn: planPricing, earliestFn: planEarliest }),
   // 一键刷新：拉云端价格并立即生效；found 按刷新后的有效价格（含自填）判断
   refreshPrice: async model => {
     const result = await refreshRemoteConfigNow(pricingRegistrySpec, { getUserDataPath: () => app.getPath('userData') })
@@ -191,7 +198,7 @@ app.whenReady().then(async () => {
     }
   }
 
-  registerPricingRegistryHandlers({ ipcMain })
+  registerPricingRegistryHandlers({ ipcMain, effectiveFn: planPricing })
 
   createWindow()
   // The sampling clock belongs to the app process, including when macOS has no window.

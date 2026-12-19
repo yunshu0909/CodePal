@@ -314,3 +314,13 @@ describe('findEarliestAgyDate', () => {
     await expect(findEarliestAgyDate(depsFor(home))).resolves.toBeNull()
   })
 })
+describe('没写模型名的步骤（Astra 1-1）', () => {
+  it('CHECKPOINT / DONE 这类有正用量、没模型名的步骤照样计入，模型记 unknown', async () => {
+    const home = makeHome()
+    const noModel = JSON.stringify({ created_at: '2026-01-01T02:00:00.000Z', type: 'CHECKPOINT', input_tokens: 7, output_tokens: 8, cache_read_tokens: 9, step_index: 5 })
+    writeTranscript(home, 'conv-x', [usageLine({ input: 1, stepIndex: 1 }), noModel])
+    const records = await scanAgyLogs(START, END, depsFor(home))
+    expect(records).toHaveLength(2)
+    expect(records.find((r) => r.messageId === 'agy:conv-x:5')).toMatchObject({ model: 'unknown', input: 7, output: 8, cacheRead: 9 })
+  })
+})

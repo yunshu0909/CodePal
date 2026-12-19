@@ -15,10 +15,11 @@ const { getRemoteConfig } = require('../services/remoteConfigLoader')
  * @param {Object} deps - 依赖
  * @param {Electron.IpcMain} deps.ipcMain - Electron ipcMain
  */
-function registerPricingRegistryHandlers({ ipcMain }) {
+function registerPricingRegistryHandlers({ ipcMain, effectiveFn = null }) {
   ipcMain.handle('pricing-registry:get', () => {
     const { config, source } = getRemoteConfig('pricing')
-    return { success: true, registry: config, source }
+    // 3.0.0：给用量页的价格和订阅页同一份（含历史价和用户自填价），两边对同一笔用量算出同样的钱（Astra 1-9）
+    return { success: true, registry: effectiveFn ? effectiveFn() : config, source }
   })
 }
 

@@ -31,3 +31,12 @@ it('日详情切到「按工具」按工具列出', async () => {
   expect(detail).toHaveTextContent('Claude Code')
   expect(detail).toHaveTextContent('agy')
 })
+
+it('调价前的日子按当时价格算（和订阅页同一口径，Astra 1-9）', async () => {
+  const { calculateCosts } = await import('../src/store/costCalculator')
+  const { setPricingOverride } = await import('../src/store/costCalculator')
+  setPricingOverride({ models: { 'demo-model': { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, history: [{ until: '2026-08-01', input: 5, output: 0, cacheRead: 0, cacheWrite: 0 }] } } })
+  const models = [{ name: 'demo-model', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 }]
+  expect(calculateCosts(models, '2026-07-15').totalCost).toBeCloseTo(5)
+  expect(calculateCosts(models, '2026-09-15').totalCost).toBeCloseTo(1)
+})

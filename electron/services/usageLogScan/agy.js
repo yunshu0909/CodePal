@@ -82,7 +82,8 @@ function parseAgyLine(line) {
   if (data.input_tokens === undefined || data.input_tokens === null) return null
   if (data.output_tokens === undefined || data.output_tokens === null) return null
   if (data.step_index === undefined || data.step_index === null || data.step_index === '') return null
-  if (typeof data.model !== 'string' || !data.model.trim()) return null
+  // CHECKPOINT / DONE 这类步骤有正用量但不写模型名：照样计 Token，模型记 unknown（费用列为缺价，Astra 1-1）
+  const rawModel = typeof data.model === 'string' && data.model.trim() ? data.model : 'unknown'
 
   const rawCreatedAt = data.created_at
   if (typeof rawCreatedAt !== 'string' && typeof rawCreatedAt !== 'number') return null
@@ -96,7 +97,7 @@ function parseAgyLine(line) {
 
   return {
     date,
-    model: normalizeAgyModel(data.model),
+    model: normalizeAgyModel(rawModel),
     input: toSafeInt(data.input_tokens),
     output: toSafeInt(data.output_tokens),
     cacheRead: toSafeInt(data.cache_read_tokens),

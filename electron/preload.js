@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   addPlan: (payload) => ipcRenderer.invoke('plan-catalog-add', payload),
   removePlan: (payload) => ipcRenderer.invoke('plan-catalog-remove', payload),
   updatePlan: (payload) => ipcRenderer.invoke('plan-catalog-update', payload),
+  assignChannel: (payload) => ipcRenderer.invoke('plan-catalog-assign', payload),
   queryUnassignedUsage: (payload) => ipcRenderer.invoke('plan-unassigned', payload),
   getPlanKeyHints: () => ipcRenderer.invoke('plan-key-hints'),
   // Legacy store APIs (for backward compatibility)

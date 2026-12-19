@@ -93,7 +93,16 @@ export function resolveModelKey(name) {
  * @param {Array<{name: string, input: number, output: number, cacheRead: number, cacheCreate: number}>} models
  * @returns {{ totalCost: number|null, modelCosts: Map<string, number|null> }}
  */
-export function calculateCosts(models) {
+/**
+ * 某天生效的价格：价格表的 history 按 until 升序，第一个 day < until 的段就是当时价格（和订阅页 priceAt 一致）。
+ * @param {object} entry @param {string|undefined} day 北京日期 @returns {object}
+ */
+function priceAt(entry, day) {
+  for (const segment of Array.isArray(entry?.history) ? entry.history : []) if (day && day < segment.until) return segment
+  return entry
+}
+
+export function calculateCosts(models, day) {
   if (!models || models.length === 0) {
     return { totalCost: null, modelCosts: new Map() };
   }
@@ -106,7 +115,7 @@ export function calculateCosts(models) {
   for (const model of models) {
     // 先精确命中，再走别名表（同一上游模型的多个客户端别名归一到 canonical 价）
     const key = resolveModelKey(model.name);
-    const pricing = key ? pricingModels[key] : null;
+    const pricing = key && pricingModels[key] ? priceAt(pricingModels[key], day) : null;
 
     if (!pricing) {
       modelCosts.set(model.name, null);

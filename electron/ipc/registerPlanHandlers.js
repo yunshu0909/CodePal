@@ -53,6 +53,7 @@ const catalogFields = {
   'catalog-add': ['templateId', 'name', 'currency'],
   'catalog-remove': ['planId'],
   'catalog-update': ['planId', 'name', 'currency', 'routes'],
+  'catalog-assign': ['planId', 'source', 'provider'],
   unassigned: ['start', 'end'],
   'key-hints': []
 };
@@ -63,6 +64,7 @@ function validCatalog(kind, p) {
   if (kind === 'catalog-add') return typeof p.templateId === 'string' && (p.name === undefined || typeof p.name === 'string') && (p.currency === undefined || typeof p.currency === 'string');
   if (kind === 'catalog-remove') return validPlanId(p.planId);
   if (kind === 'catalog-update') return validPlanId(p.planId) && (p.name === undefined || typeof p.name === 'string') && (p.currency === undefined || typeof p.currency === 'string') && (p.routes === undefined || Array.isArray(p.routes));
+  if (kind === 'catalog-assign') return validPlanId(p.planId) && typeof p.source === 'string' && (p.provider === undefined || typeof p.provider === 'string');
   if (kind === 'unassigned') return validDay(p.start) && validDay(p.end) && p.start < p.end;
   return false;
 }
@@ -82,9 +84,11 @@ function registerPlanHandlers({
           else if (kind === 'catalog-remove') data = await service.catalog.remove(p.planId);
           else if (kind === 'catalog-update') data = await service.catalog.update(p.planId, { name: p.name, currency: p.currency, routes: p.routes });
           else if (kind === 'key-hints') data = await service.keyHints();
+          else if (kind === 'catalog-assign') data = await service.catalog.assign(p.planId, { source: p.source, provider: p.provider });
           else data = await service.unassigned({ start: p.start, end: p.end });
           return { success: true, data };
-        } catch {
+        } catch (error) {
+          if (error?.message === 'CURRENCY_LOCKED') return { success: false, error: 'CURRENCY_LOCKED' };
           return { success: false, error: `PLAN_${kind.toUpperCase().replace(/-/g, '_')}_FAILED` };
         }
       });

@@ -12,22 +12,25 @@ const plan = (id, templateId) => ({ id, templateId, name: TEMPLATES[templateId].
 const rec = (source, model, extra = {}) => ({ source, model, input: 1000, output: 100, cacheRead: 0, cacheCreate: 0, timestamp: '2026-12-18T02:00:00.000Z', ...extra })
 
 describe('渠道识别', () => {
-  it('供应商标识归到家族', () => {
+  it('认识的供应商标识归到家族；不认识的原样保留，不按子串并进别家（Astra 1-6）', () => {
     expect(providerFamily('deepseek-official')).toBe('deepseek')
     expect(providerFamily('baiduqianfan')).toBe('baiduqianfan')
     expect(providerFamily('zhipu-coding-plan')).toBe('zhipu')
     expect(providerFamily('ZAI')).toBe('zhipu')
     expect(providerFamily('dashscope')).toBe('bailian')
     expect(providerFamily('openrouter')).toBe('openrouter')
+    expect(providerFamily('openai-partner')).toBe('openai-partner')
   })
   it('没带供应商时按模型名推断；Claude 显示名、带前缀的模型名都认得', () => {
-    expect(channelOf(rec('claude', 'Claude Sonnet 5.5'))).toEqual({ source: 'claude', provider: 'anthropic' })
-    expect(channelOf(rec('claude', 'glm-5.3'))).toEqual({ source: 'claude', provider: 'zhipu' })
-    expect(channelOf(rec('dsh', 'baiduqianfan/deepseek-v4.1-flash-1214'))).toEqual({ source: 'dsh', provider: 'baiduqianfan' })
-    expect(channelOf(rec('codex', 'gpt-6-astra'))).toEqual({ source: 'codex', provider: 'openai' })
-    expect(channelOf(rec('agy', 'claude-opus-5-5', { provider: 'google' }))).toEqual({ source: 'agy', provider: 'google' })
-    expect(channelOf(rec('kimi', 'kimi-for-coding'))).toEqual({ source: 'kimi', provider: 'moonshot' })
-    expect(channelOf(rec('zcode', 'deepseek-v4-pro', { provider: 'baiduqianfan' }))).toEqual({ source: 'zcode', provider: 'baiduqianfan' })
+    const ch = (r) => { const c = channelOf(r); return { source: c.source, provider: c.provider } }
+    expect(ch(rec('claude', 'Claude Sonnet 5.5'))).toEqual({ source: 'claude', provider: 'anthropic' })
+    expect(ch(rec('claude', 'glm-5.3'))).toEqual({ source: 'claude', provider: 'zhipu' })
+    expect(ch(rec('dsh', 'baiduqianfan/deepseek-v4.1-flash-1214'))).toEqual({ source: 'dsh', provider: 'baiduqianfan' })
+    expect(ch(rec('codex', 'gpt-6-astra'))).toEqual({ source: 'codex', provider: 'openai' })
+    expect(ch(rec('agy', 'claude-opus-5-5', { provider: 'google' }))).toEqual({ source: 'agy', provider: 'google' })
+    expect(ch(rec('kimi', 'kimi-for-coding'))).toEqual({ source: 'kimi', provider: 'moonshot' })
+    expect(ch(rec('zcode', 'deepseek-v4-pro', { provider: 'baiduqianfan' }))).toEqual({ source: 'zcode', provider: 'baiduqianfan' })
+    expect(channelOf(rec('zcode', 'glm-5.3', { provider: 'zhipu-api' }))).toMatchObject({ provider: 'zhipu', raw: 'zhipu-api', inferred: false })
   })
 })
 
@@ -47,9 +50,9 @@ describe('归到套餐', () => {
   it('没有套餐要的进「未归套餐」', () => {
     expect(routeRecord(rec('dsh', 'deepseek-flash', { provider: 'deepseek-official' }), plans).status).toBe('unassigned')
   })
-  it('CodePal 后台调用分不清按量和套餐：有套餐按供应商想要它 → 待确认；规则点名 codepal 才归', () => {
+  it('CodePal 后台调用分不清按量和套餐：默认一律待确认（不计入按量）；规则点名 codepal 才归（Astra 1-5）', () => {
     expect(routeRecord(rec('codepal', 'glm-5.3'), plans).status).toBe('ambiguous')
-    expect(routeRecord(rec('codepal', 'MiniMax-M3'), plans).status).toBe('unassigned')
+    expect(routeRecord(rec('codepal', 'MiniMax-M3'), plans).status).toBe('ambiguous')
     const named = plans.map((p) => (p.id === 'p-zhipu0001' ? { ...p, routes: [...p.routes, { source: 'codepal', provider: 'zhipu' }] } : p))
     expect(routeRecord(rec('codepal', 'glm-5.3'), named).planId).toBe('p-zhipu0001')
   })
@@ -60,11 +63,36 @@ describe('归到套餐', () => {
     expect(routeRecord(rec('claude', 'glm-5.3'), two).planId).toBe('p-zhipu0002')
     expect(routeRecord(rec('zcode', 'glm-5.3', { provider: 'zhipu' }), two).planId).toBe('p-zhipu0001')
   })
-  it('routeRecords 分三堆并标上渠道', () => {
-    const out = routeRecords([rec('claude', 'claude-opus-5-5'), rec('dsh', 'deepseek-flash'), rec('codepal', 'glm-5.3')], plans)
+  it('没带供应商的 dsh 旧记录分不出官方还是千帆 → 待确认；点名 dsh 的规则才归（Astra 1-5）', () => {
+    const ds = [...plans, plan('p-deepseek01', 'deepseek')]
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro'), ds).status).toBe('ambiguous')
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro', { provider: 'deepseek-official' }), ds).planId).toBe('p-deepseek01')
+    ds[4].routes.push({ source: 'dsh', provider: 'deepseek' })
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro'), ds).planId).toBe('p-deepseek01')
+  })
+  it('规则写具体供应商标识只精确匹配；写家族名才按家族（Astra 1-6）', () => {
+    const specific = [{ id: 'p-zplan00001', routes: [{ source: 'zcode', provider: 'zhipu-coding-plan' }] }]
+    expect(routeRecord(rec('zcode', 'glm-5.3', { provider: 'zhipu-coding-plan' }), specific).planId).toBe('p-zplan00001')
+    expect(routeRecord(rec('zcode', 'glm-5.3', { provider: 'zhipu-api' }), specific).status).toBe('unassigned')
+    // 自定义 Codex 供应商不会自动进官方 Codex 卡
+    expect(routeRecord(rec('codex', 'gpt-6-astra', { provider: 'openai-partner' }), plans).status).toBe('unassigned')
+  })
+  it('模型前缀和 Claude 显示名用同一套归一再比（Astra 1-7）', () => {
+    const p = [{ id: 'p-sonnet0001', routes: [{ source: 'claude', modelPrefix: 'claude-sonnet' }] }]
+    expect(routeRecord(rec('claude', 'Claude Sonnet 5.5'), p).planId).toBe('p-sonnet0001')
+    expect(routeRecord(rec('claude', 'Claude Opus 5.5'), p).status).toBe('unassigned')
+  })
+  it('手动指定压过同级冲突（Astra 1-8）', () => {
+    const two = [plan('codex', 'codex'), { ...plan('p-codex0002', 'codex'), routes: [{ source: 'codex', provider: 'openai' }] }]
+    expect(routeRecord(rec('codex', 'gpt-6-astra'), two).status).toBe('ambiguous')
+    two[1].routes.push({ source: 'codex', provider: 'openai', pinned: true })
+    expect(routeRecord(rec('codex', 'gpt-6-astra'), two).planId).toBe('p-codex0002')
+  })
+  it('routeRecords 分三堆并标上渠道（有原始供应商标识时渠道用它）', () => {
+    const out = routeRecords([rec('claude', 'claude-opus-5-5'), rec('dsh', 'deepseek-flash', { provider: 'deepseek-official' }), rec('codepal', 'glm-5.3')], plans)
     expect(out.byPlan.get('claude')).toHaveLength(1)
     expect(out.byPlan.get('claude')[0].channel).toBe('claude:anthropic')
-    expect(out.unassigned.map((r) => r.channel)).toEqual(['dsh:deepseek'])
+    expect(out.unassigned.map((r) => r.channel)).toEqual(['dsh:deepseek-official'])
     expect(out.ambiguous.map((r) => r.channel)).toEqual(['codepal:zhipu'])
   })
   it('sourcesOfPlan：没写来源的规则覆盖所有来源，但不含 codepal', () => {
@@ -104,6 +132,40 @@ describe('套餐清单', () => {
   })
 })
 
+describe('套餐清单（Astra 1-2、1-8、1-10）', () => {
+  const memoryStore = () => {
+    const data = new Map()
+    return { get: (k) => structuredClone(data.get(k)), set: async (k, v) => data.set(k, structuredClone(v)) }
+  }
+  it('移走再从同一模板加回：接回原 id、名字、币种和渠道', async () => {
+    let n = 0
+    const c = createPlanCatalogService({ store: memoryStore(), idFn: () => `p-arch000${++n}` })
+    await c.add({ templateId: 'google' })
+    await c.update('p-arch0001', { name: '我的 Google', currency: 'CNY', routes: [{ source: 'agy' }, { source: 'claude', provider: 'google' }] })
+    await c.remove('p-arch0001')
+    const back = (await c.add({ templateId: 'google' })).plans.at(-1)
+    expect(back).toMatchObject({ id: 'p-arch0001', name: '我的 Google', currency: 'CNY' })
+    expect(back.routes).toHaveLength(2)
+    // 再加一张同模板的是新卡
+    expect((await c.add({ templateId: 'google' })).plans.at(-1).id).toBe('p-arch0002')
+  })
+  it('手动归属：同一渠道只指定给一张卡', async () => {
+    const c = createPlanCatalogService({ store: memoryStore(), idFn: () => 'p-codex0002' })
+    await c.add({ templateId: 'custom' })
+    await c.assign('codex', { source: 'agy', provider: 'google' })
+    await c.assign('p-codex0002', { source: 'agy', provider: 'google' })
+    const list = c.list().plans
+    expect(list.find((p) => p.id === 'codex').routes.some((r) => r.pinned)).toBe(false)
+    expect(list.find((p) => p.id === 'p-codex0002').routes).toEqual([{ pinned: true, source: 'agy', provider: 'google' }])
+  })
+  it('已经填过订阅费的套餐不许改币种', async () => {
+    const c = createPlanCatalogService({ store: memoryStore(), hasCyclesFn: (id) => id === 'claude' })
+    await expect(c.update('claude', { currency: 'CNY' })).rejects.toThrow('CURRENCY_LOCKED')
+    await c.update('claude', { currency: 'USD', name: 'Claude' })
+    expect((await c.update('codex', { currency: 'CNY' })).plans[1].currency).toBe('CNY')
+  })
+})
+
 describe('按渠道归套餐的周期查询', () => {
   const plans = [plan('claude', 'claude'), plan('codex', 'codex'), plan('p-zhipu0001', 'zhipu')]
   const catalog = { list: () => ({ schemaVersion: 1, plans: structuredClone(plans) }) }
@@ -135,9 +197,26 @@ describe('按渠道归套餐的周期查询', () => {
     const statistics = { getRangeRecords: vi.fn(async () => range({ records: [rec('dsh', 'deepseek-flash', { provider: 'deepseek-official' }), rec('codepal', 'glm-5.3')] })) }
     const pricing = { exchangeRate: 7, models: {}, aliases: {} }
     const out = await createUnassignedQuery({ statistics, catalog, pricingFn: () => pricing })({ start: '2026-12-01', end: '2027-01-01' })
-    expect(out.unassigned.map((r) => r.channel)).toEqual(['dsh:deepseek'])
+    expect(out.unassigned.map((r) => r.channel)).toEqual(['dsh:deepseek-official'])
     expect(out.ambiguous.map((r) => r.channel)).toEqual(['codepal:zhipu'])
     expect(out.unassigned[0].tokens).toBe(1100)
     expect(out.exchangeRate).toBe(7)
+  })
+})
+
+describe('新套餐的最早用量日（Astra 1-3）', () => {
+  const { createPlanEarliest } = require('../../electron/services/plan/planDailySummaryService')
+  it('按渠道规则找这张卡最早能归到的那天；claude / codex 照旧按来源探测', async () => {
+    const plans = [plan('claude', 'claude'), plan('p-google001', 'google')]
+    const statistics = {
+      getEarliestDate: vi.fn(async () => '2026-10-01'),
+      getSourceEarliestDate: vi.fn(async () => '2026-08-06'),
+      getRangeRecords: vi.fn(async () => ({ records: [rec('agy', 'gemini-helium', { timestamp: '2026-11-05T17:00:00.000Z', provider: 'google' }), rec('agy', 'gemini-helium', { timestamp: '2026-10-10T01:00:00.000Z', provider: 'google' }), rec('claude', 'claude-opus-5-5', { timestamp: '2026-10-01T01:00:00.000Z' })] })),
+    }
+    const earliest = createPlanEarliest({ statistics, catalog: { list: () => ({ plans }) }, nowFn: () => new Date('2026-12-19T04:00:00Z') })
+    expect(await earliest('p-google001')).toBe('2026-10-10')
+    expect(statistics.getRangeRecords).toHaveBeenCalledWith('2026-10-01', '2026-12-20')
+    expect(await earliest('claude')).toBe('2026-08-06')
+    expect(await earliest('p-missing01')).toBeNull()
   })
 })
