@@ -26,12 +26,17 @@ const {
 } = require('./dailySummaryService')
 const { createBackgroundUsageService } = require('./backgroundUsageService')
 const { createLogScanWindowContext } = require('../logScanner')
+const { createExtraSourceAdapters } = require('./usageSources')
+const { claudeProjectsDir, codexSessionsDir, effectiveEnv } = require('../platform/toolPaths')
+// 旧账（只有总数的旧版日缓存）覆盖的就是这三家；重建判断只比较它们（3.0.0 计划第 10 节第 3 条）
 const SOURCES = ['claude', 'codex', 'dsh'],
   FIELDS = ['input', 'output', 'cacheRead', 'cacheCreate']
 const SCHEMA = 1,
   SEMANTICS = `source-day-v1:daily-${DAILY_SUMMARY_SCHEMA_VERSION}`,
   DAY = 86400000,
-  EARLIEST_TTL = 3600000
+  EARLIEST_TTL = 3600000,
+  // 3.0.0 加了 agy / ZCode / Kimi Code / MiniMax Code：升级后要重新探测一次最早日
+  SOURCES_VERSION = 2
 const dayKey = (date) => new Date(new Date(date).getTime() + 8 * 3600000).toISOString().slice(0, 10)
 const midnight = (key) => new Date(key + 'T00:00:00+08:00')
 const validDay = (key) =>
@@ -40,12 +45,12 @@ const validDay = (key) =>
   Number.isFinite(midnight(key).getTime()) &&
   dayKey(midnight(key)) === key
 const nextDay = (key) => dayKey(new Date(midnight(key).getTime() + DAY))
-const sourcePath = (home, id) =>
-  path.join(
-    home,
-    '.' + (id === 'claude' ? 'claude' : id === 'codex' ? 'codex' : 'dsh'),
-    id === 'claude' ? 'projects' : 'sessions'
-  )
+const sourcePath = (home, id, env) =>
+  id === 'claude'
+    ? claudeProjectsDir({ homeDir: home, env })
+    : id === 'codex'
+      ? codexSessionsDir({ homeDir: home, env })
+      : path.join(home, '.dsh', 'sessions')
 
 /** @param {string} home Tool home root. @returns {object} Atomic versioned disk storage. */
 function createStatisticsStorage(home = os.homedir()) {
@@ -97,10 +102,17 @@ function createSharedUsageStatistics({
   sourceEarliestFn,
   legacyReadFn,
   nowFn = () => new Date(),
-  background = scanFn || sourceStatusFn ? null : createBackgroundUsageService({ homeDir }),
+  env,
+  background = scanFn || sourceStatusFn ? null : createBackgroundUsageService({ homeDir, env }),
+  // 新来源（agy / ZCode / Kimi Code / MiniMax Code）；注入了主扫描器的测试默认不带，要测就显式传
+  extraSources = scanFn || sourceStatusFn ? {} : createExtraSourceAdapters({ homeDir, env }),
 } = {}) {
+  const toolEnv = effectiveEnv({ homeDir, env })
   // Injected primary scanners stay isolated unless their test explicitly supplies a background adapter.
-  const sourceIds = background ? [...SOURCES, 'codepal'] : SOURCES
+  const extraIds = Object.keys(extraSources || {})
+  const sourceIds = [...SOURCES, ...(background ? ['codepal'] : []), ...extraIds]
+  // 补充来源：旧版缓存里可能没有它们；缺了只补扫它们，不重扫上面三家
+  const supplementary = new Set([...(background ? ['codepal'] : []), ...extraIds])
   const days = new Map(),
     listeners = new Set(),
     progressListeners = new Set()
@@ -122,6 +134,7 @@ function createSharedUsageStatistics({
       ({ claude: scanClaudeLogs, codex: scanCodexLogs, dsh: scanDshLogs })[id](start, end, {
         ...options,
         homeDir,
+        env: toolEnv,
         strictScan: true,
         pathExistsFn: async () => true,
       }))
@@ -129,7 +142,7 @@ function createSharedUsageStatistics({
     sourceStatusFn ||
     (async (id) => {
       try {
-        const s = await fs.stat(sourcePath(homeDir, id))
+        const s = await fs.stat(sourcePath(homeDir, id, toolEnv))
         if (!s.isDirectory()) throw Error('SOURCE_NOT_DIRECTORY')
         return 'present'
       } catch (e) {
@@ -138,8 +151,12 @@ function createSharedUsageStatistics({
       }
     })
   const scan = (id, start, end, options) =>
-    id === 'codepal' ? background.scan(start, end, options) : primaryScan(id, start, end, options)
-  const status = (id) => id === 'codepal' ? background.status() : primaryStatus(id)
+    id === 'codepal'
+      ? background.scan(start, end, options)
+      : extraSources[id]
+        ? extraSources[id].scan(start, end, options)
+        : primaryScan(id, start, end, options)
+  const status = (id) => id === 'codepal' ? background.status() : extraSources[id] ? extraSources[id].status() : primaryStatus(id)
   const legacyRead =
     legacyReadFn ||
     (async (key) => {
@@ -157,8 +174,8 @@ function createSharedUsageStatistics({
     sourceEarliestFn ||
     ((id) =>
       id === 'claude'
-        ? findEarliestClaudeDate(sourcePath(homeDir, 'claude'))
-        : findEarliestCodexDate(sourcePath(homeDir, 'codex')))
+        ? findEarliestClaudeDate(sourcePath(homeDir, 'claude', toolEnv))
+        : findEarliestCodexDate(sourcePath(homeDir, 'codex', toolEnv)))
   const earliestMemo = new Map()
   // 单来源最早有用量的日期 = min(日志目录最早日, 逐日缓存里该来源最早有 token 的日)；日志被清理后缓存仍能保住历史
   // Claude 的日志探测要逐文件读首行，按小时缓存
@@ -209,7 +226,8 @@ function createSharedUsageStatistics({
           dataCutoff = m.dataCutoff || null
           lastRunAt = m.lastRunAt || null
           earliestDate = m.earliestDate || null
-          discovered = m.discovered === true && (!background || m.backgroundVersion === 1)
+          discovered = m.discovered === true && (!background || m.backgroundVersion === 1) &&
+            (!extraIds.length || m.sourcesVersion === SOURCES_VERSION)
           for (const key of m.openDays || []) if (validDay(key)) openDays.add(key)
         }
       })()
@@ -225,6 +243,7 @@ function createSharedUsageStatistics({
     discovered,
     openDays: [...openDays],
     ...(background ? { backgroundVersion: 1 } : {}),
+    ...(extraIds.length ? { sourcesVersion: SOURCES_VERSION } : {}),
   })
   function good(entry, key) {
     return (
@@ -233,8 +252,8 @@ function createSharedUsageStatistics({
       entry.date === key &&
       sourceIds.every((id) => {
         const s = entry.sources?.[id]
-        // Version-one caches remain valid: missing background is supplemented lazily.
-        if (id === 'codepal' && !s) return true
+        // Version-one caches remain valid: missing background / 3.0.0 new sources are supplemented lazily.
+        if (supplementary.has(id) && !s) return true
         return (
           s &&
           ['ready', 'missing', 'failed'].includes(s.status) &&
@@ -246,6 +265,7 @@ function createSharedUsageStatistics({
           s.records.every(
             (r) =>
               typeof r.model === 'string' &&
+              (r.provider === undefined || typeof r.provider === 'string') &&
               Number.isFinite(Date.parse(r.timestamp)) &&
               Date.parse(r.timestamp) >= midnight(key).getTime() &&
               Date.parse(r.timestamp) < Math.min(midnight(nextDay(key)).getTime(), Date.parse(s.cutoff)) &&
@@ -316,6 +336,16 @@ function createSharedUsageStatistics({
           if (!earliestDate) earliestDate = dayKey(nowFn())
         }
       }
+      // 新来源单独探测：升级前已经记着最早日的，也要看新来源是不是更早（3.0.0 计划第 10 节第 4 条）
+      for (const id of extraIds) {
+        try {
+          const first = await extraSources[id].earliest()
+          if (validDay(first) && (!earliestDate || first < earliestDate)) earliestDate = first
+        } catch {
+          backgroundHintFailed = true
+          if (!earliestDate) earliestDate = dayKey(nowFn())
+        }
+      }
       discovered = !backgroundHintFailed
       return earliestDate
     })().finally(() => {
@@ -329,7 +359,8 @@ function createSharedUsageStatistics({
 
   // Legacy data has no reliable source split. Add only the separate background partition at read time.
   function summaryOf(entry) {
-    const records = recordsOf(entry, entry.legacy ? sourceIds.filter(id => id === 'codepal') : sourceIds)
+    // 旧账只覆盖三家；补充来源的明细单独加上去，不被旧总数吞掉
+    const records = recordsOf(entry, entry.legacy ? sourceIds.filter(id => supplementary.has(id)) : sourceIds)
     const added = buildDailySummary(
       entry.date, aggregateByModel(records), aggregateByProject(records), new Date(entry.cutoff)
     )
@@ -355,19 +386,22 @@ function createSharedUsageStatistics({
   }
   async function fillDay(key, cutoff, context, { force = false, retry = false } = {}) {
     const old = await loadDay(key)
-    const backgroundIncomplete = background && old?.sources.codepal?.status !== 'failed' &&
-      key < dayKey(nowFn()) && old?.sources.codepal?.complete === false
-    // Old versions can close primary partitions while retaining a partial background partition.
-    const supplementBackground = background && (!old?.sources.codepal || backgroundIncomplete)
-    if (old && !force && !retry && !supplementBackground) return false
+    // Old versions can close primary partitions while retaining a missing or partial supplementary partition.
+    const supplement = new Set(
+      [...supplementary].filter((id) => {
+        const s = old?.sources[id]
+        return !s || (s.status !== 'failed' && key < dayKey(nowFn()) && s.complete === false)
+      })
+    )
+    if (old && !force && !retry && supplement.size === 0) return false
     const end = new Date(Math.min(midnight(nextDay(key)).getTime(), cutoff.getTime()))
     if (end <= midnight(key)) return false
     const sources = { ...(old?.sources || {}) }
     let primaryChanged = false
     for (const id of sourceIds) {
-      if (old && !force && !retry && old.sources[id] && !(id === 'codepal' && supplementBackground)) continue
+      if (old && !force && !retry && old.sources[id] && !supplement.has(id)) continue
       if (retry && old?.sources[id] && old.sources[id].status !== 'failed') continue
-      if (id !== 'codepal') primaryChanged = true
+      if (!supplementary.has(id)) primaryChanged = true
       try {
         const exists = await status(id)
         if (exists !== 'missing') scans++
@@ -384,6 +418,8 @@ function createSharedUsageStatistics({
             timestamp: new Date(r.timestamp).toISOString(),
             model: typeof r.model === 'string' ? r.model : 'unknown',
             project: typeof r.project === 'string' ? r.project : '未知项目',
+            // 渠道依据（供应商）一路带进缓存，套餐归属要用（3.0.0 计划第 10 节第 5 条）
+            ...(typeof r.provider === 'string' && r.provider.trim() ? { provider: r.provider.trim().slice(0, 64) } : {}),
             ...Object.fromEntries(
               FIELDS.map((f) => [
                 f,
@@ -630,17 +666,20 @@ function createSharedUsageStatistics({
       await initialize()
       const cutoff = nowFn(),
         today = dayKey(cutoff),
-        open = [...openDays].filter((key) => key < today)
+        open = [...openDays].filter((key) => key < today),
+        failedClosed = []
       for (const [key, touched] of demand) {
         if (cutoff.getTime() - touched > 600000) {
           demand.delete(key)
           continue
         }
         const e = await loadDay(key)
-        if (key < today && e && hasFailed(e) && !open.includes(key))
-          open.push(key)
+        if (key < today && e && hasFailed(e) && !open.includes(key) && !failedClosed.includes(key))
+          failedClosed.push(key)
       }
       for (const key of open.sort()) await fillRange(key, nextDay(key), { cutoff, force: true, publish: false })
+      // 已封账的日子只重试失败的来源：整天重扫会把日志已清理的旧来源清零（3.0.0 计划第 10 节第 2 条）
+      for (const key of failedClosed.sort()) await fillRange(key, nextDay(key), { cutoff, retry: true, publish: false })
       await fillRange(today, nextDay(today), { cutoff, force: true, publish: false })
       dataCutoff = cutoff.toISOString()
       lastRunAt = dataCutoff

@@ -93,6 +93,8 @@ export function collectDshUsageRecords(files, start, end) {
     let project = '未知项目'
     let inheritedEvents = 0
     let contextModel = null
+    // 渠道依据：request/context 或 request/header 里的 provider（如 deepseek-official、baiduqianfan），3.0.0 起带上
+    let contextProvider = null
 
     for (const rawLine of file?.lines || []) {
       let event
@@ -116,6 +118,13 @@ export function collectDshUsageRecords(files, start, end) {
       if (event.type === 'request/context') {
         const model = event.data?.model
         if (typeof model === 'string' && model.trim()) contextModel = model
+        const provider = event.data?.provider
+        if (typeof provider === 'string' && provider.trim()) contextProvider = provider.trim().slice(0, 64)
+        continue
+      }
+      if (event.type === 'request/header') {
+        const provider = event.data?.header?.config?.provider
+        if (typeof provider === 'string' && provider.trim()) contextProvider = provider.trim().slice(0, 64)
         continue
       }
 
@@ -151,7 +160,7 @@ export function collectDshUsageRecords(files, start, end) {
       const current = samples.get(key)
       if (current && current.total >= total) continue
 
-      samples.set(key, { ...buckets, total, time, model })
+      samples.set(key, { ...buckets, total, time, model, provider: contextProvider })
     }
 
     for (const sample of samples.values()) {
@@ -170,6 +179,7 @@ export function collectDshUsageRecords(files, start, end) {
         cacheRead: sample.cacheRead,
         cacheCreate: sample.cacheCreate,
         sessionId,
+        ...(sample.provider ? { provider: sample.provider } : {}),
       })
     }
   }

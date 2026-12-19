@@ -29,7 +29,7 @@
     "test:shared-usage": "vitest run tests/sharedUsage",
     "test:models": "vitest run tests/models --testTimeout=20000",
     "test:reads": "vitest run tests/reads",
-    "test:harness": "vitest run tests/harness --passWithNoTests"
+    "test:harness": "vitest run tests/harness"
   },
   "keywords": [
     "electron",
