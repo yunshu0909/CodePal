@@ -10,6 +10,8 @@ const { randomUUID } = require('node:crypto')
 const CATALOG_KEY = 'planCatalogV1'
 const MAX_PLANS = 24
 const MAX_ROUTES = 12
+// 归档：有账本周期的永远留着（加回来才接得上），没周期的只留最近 24 张
+const MAX_ARCHIVED = 200
 
 /** 套餐模板：id → 默认名、币种、默认渠道 */
 const TEMPLATES = Object.freeze({
@@ -79,7 +81,7 @@ function checkCatalog(stored) {
   }
   // 移走的套餐留个底（id、名字、币种、渠道），从同一模板加回来时接上原账本
   if (stored.archived !== undefined) {
-    if (!Array.isArray(stored.archived) || stored.archived.length > MAX_PLANS) throw Error('INVALID_CATALOG')
+    if (!Array.isArray(stored.archived) || stored.archived.length > MAX_ARCHIVED) throw Error('INVALID_CATALOG')
     for (const plan of stored.archived) {
       if (!plan || !validPlanIdShape(plan.id) || ids.has(plan.id) || !TEMPLATES[plan.templateId] || !['USD', 'CNY'].includes(plan.currency) ||
         !Array.isArray(plan.routes) || plan.routes.some((route) => !cleanRoute(route))) throw Error('INVALID_CATALOG')
@@ -146,7 +148,11 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
       const catalog = load()
       const removed = catalog.plans.find((plan) => plan.id === id)
       if (!removed) throw Error('INVALID_PLAN')
-      const archived = [...(catalog.archived || []), removed].slice(-MAX_PLANS)
+      // 有周期的留底不丢；没周期的超过 24 张丢最早的；总数到顶再丢最早的（Astra 第 2 轮 1-2）
+      let archived = [...(catalog.archived || []), removed]
+      const empty = archived.filter((p) => !hasCyclesFn(p.id))
+      const drop = new Set(empty.slice(0, Math.max(0, empty.length - MAX_PLANS)).map((p) => p.id))
+      archived = archived.filter((p) => !drop.has(p.id)).slice(-MAX_ARCHIVED)
       return save({ ...catalog, plans: catalog.plans.filter((plan) => plan.id !== id), archived })
     }),
     /** @param {string} id @param {{name?: string, currency?: string, routes?: Array<object>}} patch @returns {Promise<object>} */

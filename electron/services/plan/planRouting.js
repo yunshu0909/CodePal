@@ -101,6 +101,8 @@ const specificity = (rule) =>
 function providerMatches(rule, channel) {
   if (!rule.provider) return true
   const want = lower(rule.provider)
+  // 手动指定只认那一条渠道本身：有原始标识比原始标识，没有（旧记录）比推断出的家族，不按家族扩到别的渠道（Astra 第 2 轮 1-8）
+  if (rule.pinned) return channel.raw ? channel.raw === want : channel.provider === want
   // 写家族名：按家族；写具体标识：只认这个标识（1-6）
   return FAMILIES.has(want) ? channel.provider === want : channel.raw === want || (!channel.raw && channel.provider === want)
 }

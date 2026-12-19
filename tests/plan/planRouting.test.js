@@ -220,3 +220,27 @@ describe('新套餐的最早用量日（Astra 1-3）', () => {
     expect(await earliest('p-missing01')).toBeNull()
   })
 })
+
+describe('Astra 第 2 轮', () => {
+  const memoryStore = () => {
+    const data = new Map()
+    return { get: (k) => structuredClone(data.get(k)), set: async (k, v) => data.set(k, structuredClone(v)) }
+  }
+  it('1-2 有周期的卡移走后再移走一大堆别的卡，加回来仍接回原 id', async () => {
+    let n = 0
+    const c = createPlanCatalogService({ store: memoryStore(), idFn: () => `p-many${String(++n).padStart(4, '0')}`, hasCyclesFn: (id) => id === 'p-many0001' })
+    await c.add({ templateId: 'google' })
+    await c.remove('p-many0001')
+    for (let i = 0; i < 22; i++) await c.add({ templateId: 'custom', name: `自定义 ${i}` })
+    for (const p of c.list().plans) await c.remove(p.id)
+    expect((await c.add({ templateId: 'google' })).plans.at(-1).id).toBe('p-many0001')
+  })
+  it('1-8 手动指定只认那一条渠道：官方渠道指给 A、旧的无标识记录指给 B，各归各的', () => {
+    const plans = [
+      { id: 'p-aaaa00001', routes: [{ pinned: true, source: 'dsh', provider: 'deepseek-official' }] },
+      { id: 'p-bbbb00001', routes: [{ pinned: true, source: 'dsh', provider: 'deepseek' }] },
+    ]
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro', { provider: 'deepseek-official' }), plans).planId).toBe('p-aaaa00001')
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro'), plans).planId).toBe('p-bbbb00001')
+  })
+})
