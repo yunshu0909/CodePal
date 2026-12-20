@@ -1,232 +1,209 @@
-# CodePal — AI 编程的 Token 账本
-
-> 一个地方看清所有 AI 编程工具用了多少 Token、折合多少钱、订阅值不值。国外的 Claude Code、Codex、agy，国内的 ZCode、Kimi Code、MiniMax Code、dsh，以及智谱、Kimi、MiniMax、百炼、火山方舟、千帆等 Coding Plan 都能统计。
-
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/yunshu0909/CodePal/releases) [![Windows](https://img.shields.io/badge/Windows-x64-blue?logo=windows)](https://github.com/yunshu0909/CodePal/releases) [![version](https://img.shields.io/badge/version-v3.0.1-blue)](https://github.com/yunshu0909/CodePal/releases/latest) [![license](https://img.shields.io/badge/license-ISC-green)](#license)
-
 <p align="center">
-  <img src="docs/images/usage.webp" width="860" alt="CodePal 用量监测：按月历看每天用了多少 Token">
+  <img src="docs/images/hero.png" width="880" alt="CodePal — AI 编程的 Token 账本">
 </p>
 
-<p align="center"><sub>本页截图全部来自作者日常使用的真实界面和真实数据（出口 IP、用户目录已打码）</sub></p>
+<p align="center">
+  <strong>本机 AI 编程的 Token 与订阅统计。</strong><br>
+  装上不用配，先看清今天用了多少 Token；填上订阅费，再算清每份 Coding Plan 值回几倍。
+</p>
+
+<p align="center">
+  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.1-blue?style=flat-square" alt="version"></a>
+  <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1d1d1f?style=flat-square&logo=apple" alt="macOS Apple Silicon"></a>
+  <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/Windows-x64-0a66e8?style=flat-square&logo=windows" alt="Windows x64"></a>
+  <img src="https://img.shields.io/badge/%E7%BA%AF%E6%9C%AC%E6%9C%BA%E8%AF%BB%E5%8F%96-%E4%B8%8D%E4%B8%8A%E4%BC%A0-30a14e?style=flat-square" alt="纯本机读取">
+  <a href="#license"><img src="https://img.shields.io/badge/license-ISC-6e6e73?style=flat-square" alt="ISC License"></a>
+</p>
+
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
+  <a href="#快速开始"><strong>下载使用</strong></a> ·
+  <a href="#两个页面一眼看懂">功能预览</a> ·
+  <a href="#支持的工具与订阅模板">支持清单</a> ·
+  <a href="#数据口径与隐私">口径与隐私</a> ·
+  <a href="#常见问题">常见问题</a>
+</p>
 
 ---
 
-## 为什么需要 CodePal？
+同时用着 Claude Code、Codex、Antigravity、ZCode，又订了国内外好几份 Coding Plan，很容易卡在两个问题上：
 
-同时用好几个 AI 编程工具、订了好几家 Coding Plan 以后，最难回答的是：
+- **每个工具各记各的账**：今天一共跑了多少 Token、主要耗在哪个工具和模型上，得自己一家家翻。
+- **买了套餐却不知道值不值**：按 API 价折算到底回没回本、是第几天回本的，还是其实一直没用够。
 
-- 这个月 **Token 一共用了多少**，各工具、各模型各占多少
-- 按 API 价折算值多少钱，**每份订阅值不值**
-- 同一个模型（比如 GLM）走套餐 key 和走按量 key 各用了多少
+**CodePal 只管这件事。** 它只读本机记录，把分散在各工具里的用量汇总到一起，按「工具 + 供应商」归到你买的订阅上，再按 API 价折算对比。**打开不配置就能先看到 Token 数**，所有数据留在你自己的电脑里。
 
-每个工具只记自己的账。CodePal 把它们的本机记录读到一起，按渠道（哪个工具 + 哪家供应商）归到你的套餐上。
-
-所有数据都在本机读取，不上传任何服务器。
+> **先说清边界**：CodePal 只做 **Token 用量和订阅统计**，不管「还剩多少额度」「会不会被限流」，也不替你管理账号或切换模型。
 
 ---
 
-## 功能一览
+## 两个页面，一眼看懂
 
-3.0.0 起 CodePal 只做 Token 统计，两个页面：
+从 3.0.0 起，CodePal 砍掉了其余模块，只留两个页面：**用量监测** 和 **订阅管理**。
 
-### 用量监测 · 今天用了多少、这个月花在哪
+### 1. 用量监测 · 今天用了多少，这个月花在哪
 
-- 「今天」卡：今天的 Token 数、折合约多少美元、和昨天 / 近 7 天日均对比，按工具分条；点「每天」里任一天的柱子换成那天
-- 「每天」卡：一个月 31 根按工具叠色的柱子，底部是本月合计和折合费用
-- 「本月构成」：按工具或按模型看 Token 和折合费用；缺价模型单独列出，可直接「补价格」
-- 读这些工具的本机记录：Claude Code、Codex、agy（Antigravity）、ZCode、Kimi Code、MiniMax Code、dsh，以及 CodePal 后台调用
-- 尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 等自定义目录；某个工具读不出时写明原因、不把它算成 0，可单独重试
+<p align="center">
+  <img src="docs/images/usage.webp" width="840" alt="CodePal 用量监测：今天 Token 大数、按工具叠色每日柱状图、本月构成">
+</p>
 
-### 订阅管理 · 每份订阅值不值
+<sub>本页所有截图均使用虚构演示数据生成，不含任何个人记录、账号信息、真实路径或密钥。</sub>
 
-<p align="center"><img src="docs/images/plan.webp" width="760" alt="订阅管理：每个套餐一张卡，显示值回多少倍"></p>
+- **打开一两秒看完今天**：顶部大数直接给今日 Token，副行并列「按 API 价折合约多少 · 昨天 · 近 7 天日均」，下面按工具分条。
+- **回看整月起伏**：一个月 31 根按工具叠色的每日柱子，点任意一天就把顶部换成那天，随时「回到今天」。
+- **看清大头在哪**：底部「本月构成」一键在**按工具**和**按模型**之间切换，Token 与折合参考价并排对齐。
+- **读不出、缺价格都不糊弄**：某个工具的记录没权限或读取出错时，写明原因、**不算成 0**，可单独重试；遇到价格表里没有的模型，会直接提示「补价格」，填入官方价后立刻重算。
 
-- 每份订阅一张卡：这一期**值回几倍**、第几天就回本（没回本写还差多少）、折合约多少 / 订阅费，下面是往期每期倍数的细柱，点开看那一期
-- 「添加订阅」从模板选：Claude、ChatGPT（Codex）、Google AI（agy）、智谱 GLM Coding Plan、Kimi、MiniMax、阿里云百炼、火山方舟、百度千帆、DeepSeek，或自定义；人民币订阅按汇率换算比较；会提示本机检测到的哪些用量会算进来
-- 「改价格」里填订阅费、扣费日，并列出这份订阅算进来的用量（工具 · 供应商）
-- 底部「没算进订阅的用量」写清为什么没算进去，一键「归到…」某份订阅或标成按量付费
-- 按用量发生当天的模型价格计算，可自填缺价模型
+### 2. 订阅管理 · 每份订阅这一期值回几倍
+
+<p align="center">
+  <img src="docs/images/plan.webp" width="840" alt="CodePal 订阅管理：每份订阅的回本倍数、第几天回本、往期细柱以及没算进订阅的用量">
+</p>
+
+- **每份订阅一张卡**：直接显示这一期**值回几倍**（归到这份订阅的用量按 API 价折合 ÷ 订阅费）；已经回本的写**第几天就回本**，还没回本的橙字提醒**还差多少回本**。
+- **往期一目了然**：卡片下方是往期每期倍数的细柱（未回本的标橙），点任意一期就能回看当时的起止日期与折合情况；还在算的期写「统计中」，读不出或分不清归属的写「—」。
+- **国内外套餐都能算**：从模板添加 Claude、ChatGPT（Codex）、Google AI（agy）以及智谱、Kimi、MiniMax、阿里云百炼、火山方舟、百度千帆、DeepSeek 等 Coding Plan，或自定义套餐；人民币订阅会**按参考汇率换算成美元**后再算倍数。
+- **没算进订阅的用量单独列清**：像还没建订阅的来源，或者分不清走订阅还是按量的记录，都会写在底部并说明原因，点「归到…」即可归到某份订阅，或标成按量付费（之后也能改回）。
+
+### 更多细节
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/usage-model.webp" width="100%" alt="本月构成按模型查看">
+      <br><sub><b>按模型看构成</b>：拆到具体模型，缺价模型单独列出不混入「其他」</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/plan-add.webp" width="100%" alt="添加国内外 Coding Plan 订阅模板">
+      <br><sub><b>添加订阅模板</b>：自动提示本机检测到了哪些用量会被算进来</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>展开看「归到…」归属菜单截图</summary>
+<p align="center">
+  <img src="docs/images/plan-assign.webp" width="760" alt="没算进订阅的用量：归到某份订阅或标成按量付费">
+</p>
+</details>
+
+---
+
+## 支持的工具与订阅模板
+
+### 本机用量读取
+
+| 工具 | 备注 |
+| --- | --- |
+| **Claude Code** | 尊重 `CLAUDE_CONFIG_DIR` 自定义目录；能按模型区分走 Anthropic 或第三方供应商 |
+| **Codex** | 尊重 `CODEX_HOME` 自定义目录；可从本机登录文件读取档位与扣费日参考，并记录供应商 |
+| **Antigravity（agy）** | 只读本机对话日志 |
+| **ZCode** | 只读本机 SQLite 用量库 |
+| **Kimi Code** | 兼容新旧两代本机记录目录 |
+| **MiniMax Code** | 只读本机 SQLite 用量库 |
+| **DeepSeek Harness（dsh）** | 支持多帧 zstd 日志解析并记录供应商；没记供应商的旧记录会放进「没算进订阅的用量」让你自己归 |
+| **CodePal 后台调用** | 单独列出，默认不自动归到任何订阅，需要你手动指定归属 |
+
+### 订阅模板
+
+内置模板覆盖：**Claude Code**、**Codex**、**Google AI（agy）**、**智谱 GLM Coding Plan**、**Kimi Code 会员**、**MiniMax Coding Plan**、**阿里云百炼 Coding Plan**、**火山方舟 Coding Plan**、**百度千帆 Coding Plan**、**DeepSeek**，也支持**自定义套餐**。
+
+> 填写订阅费时，弹层里会列出这份订阅算进来的具体「工具 · 供应商」来源，不会暗地里混算。
+
+---
+
+## 数据口径与隐私
+
+算账工具最重要的不是花哨，是别算糊涂、也别碰不该碰的东西：
+
+1. **「折合约 $X」不是真实账单，也不是「省了多少钱」**
+   它只是把本机记录的 Token 数按对应 API 价折算出来的参考价值；缺价模型不计入折合，界面会明确标出。
+2. **「值回几倍」的算法透明**
+   `值回几倍 = 这期归到这份订阅的用量按 API 价折合 ÷ 这期订阅费`。按每份订阅、每一账期单独算，不跨订阅混算。
+3. **分不清的不替你乱猜**
+   用量按「工具 + 供应商」归属；遇到分不清走包月还是按量的记录（例如 CodePal 后台调用、没记供应商的旧 DeepSeek Harness 记录），会放进「没算进订阅的用量」等你自己决定。
+4. **纯本机读取，不保存、不上传、不显示 Key 原文**
+   所有日志和统计都在本机完成，不上传任何服务器，密钥原文不会被保存、上传，也不会出现在界面与日志里。自填的模型价格仅在内置价格表缺少该模型时生效，以后价格表补上后自动切回官方价。
 
 ---
 
 ## 快速开始
 
-### 🚀 下载使用（推荐）
+### 下载安装包（推荐）
 
-从 [Releases](https://github.com/yunshu0909/CodePal/releases/latest) 下载最新安装包：
+前往 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases/latest) 下载对应安装包，打开即可自动读取本机记录，无需额外配置：
 
-- **macOS Apple Silicon (M 系列)** — `.dmg`，主力支持
-- **Windows (x64)** — NSIS 安装包，用量监测和订阅管理与 macOS 一致
-- Intel macOS — 暂未打包，如需请自行本地构建
+- **macOS（Apple Silicon，M 系列）**：`.dmg` 安装包（主力支持）
+- **Windows（x64）**：NSIS 安装包
+- **Intel macOS**：暂未打包发布，如需请按下方步骤本地构建
 
 应用内会检查新版本并提示更新。
 
-### 🧑‍💻 本地开发
+### 本地开发与自行打包
+
+环境要求：**Node.js 24+**（与 Electron 40 内置版本一致，DSH 日志解析依赖 Node 自带 zstd）、**npm 9+**。
 
 ```bash
 git clone https://github.com/yunshu0909/CodePal.git
 cd CodePal
 npm install
-npm run dev
+npm run dev         # 启动 Vite 开发服务器与 Electron（支持热重载）
 ```
 
-`npm run dev` 会同时启动 Vite 开发服务器和 Electron 主进程，支持热重载。
-
-### 📦 自行打包
+自行打包（产物在 `release/`）：
 
 ```bash
 npm run dist:mac    # macOS (arm64) .dmg
 npm run dist:win    # Windows (x64) NSIS 安装包
 ```
 
-产物在 `release/` 目录。
+提交前请运行 `npm run lint && npm test`（CI 会跑同样的检查）。
 
 ---
 
-## 环境要求
+## 常见问题
 
-- **macOS**（Apple Silicon 优先，Intel 能跑但未打包发布）或 **Windows x64**
-- **Node.js 24+**（与 Electron 40 内置的 Node 一致；DSH 用量解析依赖 Node 自带的 zstd）
-- **npm 9+**
+<details>
+<summary><b>为什么装好以后，某些订阅只看到「还没填订阅费」？</b></summary>
+<p>CodePal 只读本机用量记录，不知道你实际付了多少钱。点卡片上的「填订阅费」填上每月价格和扣费日后，就会自动按周期算出值回几倍和第几天回本。</p>
+</details>
+
+<details>
+<summary><b>它能告诉我 Claude / Codex 还剩多少额度、会不会被限流吗？</b></summary>
+<p>不能。CodePal 定位就是本机 Token 和订阅统计工具，只算已经用掉多少 Token、折合约多少 API 价、每份订阅值回几倍。</p>
+</details>
+
+<details>
+<summary><b>国内模型或新出的模型没有显示折合价怎么办？</b></summary>
+<p>价格表里还没有的模型会明确标成缺价，不会瞎算成 0。点击旁边的「补价格」，填入每 100 万 Token 的官方输入 / 输出 / 缓存价即可立刻重算。</p>
+</details>
+
+<details>
+<summary><b>从 2.x 升级上来，Skills / 模型接入 / 对话回顾等页面去哪了？</b></summary>
+<p>从 3.0.0 起，CodePal 收敛为只做 Token 与订阅统计的工具，只保留「用量监测」和「订阅管理」两个页面；原先已在终端里安装好的 <code>codepal</code> 和 <code>codepal-*</code> 命令照常可用。详细变更见 <a href="CHANGELOG.md">CHANGELOG.md</a>。</p>
+</details>
 
 ---
 
-## 技术栈
+## 技术栈与目录结构
 
-| 技术 | 版本 | 用途 |
-|---|---|---|
-| Electron | ^40.2.1 | 桌面容器 |
-| React | ^19.2.4 | 渲染层 |
-| Vite | ^7.3.1 | 前端构建 |
-| Vitest | ^4.0.18 | 单元测试 |
-| smol-toml | 1.9.0 | 按 TOML 语义读 Codex 配置 |
-| node:sqlite | Electron 内置 | 只读 ZCode、MiniMax Code 的用量库 |
+- **核心技术**：Electron 40 · React 19 · Vite 7 · Vitest 4 · `node:sqlite`（只读 ZCode / MiniMax Code 用量库）· `smol-toml`（按 TOML 语义读 Codex 配置）
 
----
-
-## 项目结构
-
-```
+```text
 CodePal/
-├── electron/                  # 主进程（Node.js 环境）
-│   ├── main.js                # 入口：窗口 + 注册
-│   ├── preload.js             # contextBridge 暴露 electronAPI
-│   ├── handlers/ · ipc/       # 按领域拆分的 IPC handlers
-│   ├── modules/               # 按领域竖切的新模块（ipc + service，如模型接入）
-│   ├── platform/              # 跨领域底座
-│   └── services/              # 可复用业务服务（可测试）
-├── src/                       # 渲染进程（React）
-│   ├── App.jsx                # 根组件 + 模块路由
-│   ├── pages/ · features/     # 各功能页面
-│   ├── components/            # 通用组件库
-│   ├── hooks/                 # 自定义 hook
-│   ├── store/                 # 数据层
-│   └── styles/                # 设计 tokens 与 macOS 原生风格共用样式
-├── tests/                     # 自动化测试（Vitest）
-├── docs/images/               # README 截图
-└── package.json               # build 配置、scripts、依赖
+├── electron/         # 主进程：IPC handlers、跨领域底座、本机用量与订阅服务
+├── src/              # 渲染进程：用量监测 / 订阅管理页面、通用组件、设计 tokens
+├── src/config/       # 内置模型价格表与注册信息
+├── tests/            # 自动化测试（Vitest）
+├── docs/images/      # README 头图与截图
+└── CHANGELOG.md      # 完整版本更新记录
 ```
 
-提交前跑 `npm run lint && npm test`，CI 也会跑同样的检查。
+## 版本与贡献
 
----
+当前版本：**v3.0.1**（2026-12-20）——完整历史见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases)。
 
-## 版本历史 & Release
-
-完整版本信息见 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases)。
-
-**最新版本：v3.0.1**
-
-- 📊 用量监测改版：今天卡（Token、折合、昨天 / 近 7 天）、每天叠色柱、本月构成，去掉每日目标和打卡圆环
-- 🧾 订阅管理改版：每份订阅显示值回几倍、第几天回本、往期倍数；「没算进订阅的用量」写清原因，可归到订阅或标成按量付费
-- 🩺 某个工具读不出时写明原因，不再算成 0；自填价只在价格表没有这个模型时生效
-
-**v3.0.0**
-
-- 🧮 只留「用量监测」「订阅管理」两个页面，专做 Token 和费用统计；其他模块下线
-- 🔌 新接 agy、ZCode、Kimi Code、MiniMax Code 的本机用量；dsh、Codex 记下供应商
-- 🧾 订阅管理支持添加国内外 Coding Plan、按渠道归卡、人民币计价、「未归套餐 / 待确认」卡
-- 📅 用量监测可按工具看、显示当天和本月折合 API 费用
-- 🪟 Windows 改用系统标题栏
-
-**v2.1.26**
-
-- 🧩 新增「开发流程 › 插件管理」：一页看 dev-workflow 插件的版本，以及它在 Claude Code、Codex 里各自开没开；每个工具一个开关，点了就保存，新开的会话生效
-- 🧹 模型汇总的审核规则页签去掉 dev 插件状态行（挪到插件管理页看）
-
-**v2.1.24**
-
-- 🔧 修复：模型汇总里设过的审核思考强度，模型后来不再支持时，改为退回这个模型实际支持的档（支持 high 用 high，否则用它自己的默认档），不再写一个它跑不了的档
-- 🔧 修复：审核配置「重试」仍写不进去时，提示按当下实际情况说明 dev 在用什么；设置其实已退回时不再误报「没能退回」；读已有审核配置时多核对几个字段，坏了就按设置重写
-- 🎨 模型接入详情「终端手动用」小字间距对齐设计规范
-
-**v2.1.23**
-
-- ⌨️ 在终端里用：任意终端输入 `codepal`，↑↓ 选测过能用的模型，回车就在当前文件夹打开 Claude Code，不用再回 CodePal 展开复制命令；`codepal --resume` 等参数原样交给 Claude Code
-- 🧭 模型接入页顶上一行「在终端里用」：装好没有、终端找不找得到、命令是否连着别的 CodePal 一眼看清；需要时「安装命令 / 加入 PATH / 更新命令」一键补上，加入 PATH 前先告诉你改哪个文件、加哪一行
-- 📊 Skills 管理：近 30 天用了几次直接显示，恢复「在用 / 没用」分组
-
-**v2.1.16**
-
-- 🧠 思考强度分两处管：模型接入页管你在终端里用的强度，新的模型汇总页管审核用的强度，两边各存各的
-- 📋 新增模型汇总：一页看本机能用的模型（Claude Code、Codex 订阅和接入的各家），逐个决定是否用于审核、审核用多大强度
-- 🔌 模型接入新增 MiniMax API 与 MiniMax M Plan 两个渠道
-- 🔧 修复：终端命令还交给旧版 CodePal 执行时（会报「不认识的供应商」），接入页顶部会提示，点「安装命令」即改用当前版本
-- 🛠 Skills 管理只留一套引擎：后台不再自动导入或推送，读取不再改配置；项目里和外部的 Skill 进「要处理」，逐份收进资产库或忽略，可撤回；左栏改为页签
-- ⚡ 文档查阅、对话回顾、订阅管理减少重复读取，切换更快
-
-**v2.1.7**
-
-- 🗂 新建项目换成 macOS 原生风格：一张表单填项目名称、放在哪、代码文件夹、Git 方式，下面实时看会生成什么，不再一项项勾选
-- 🧱 生成的项目照 CodePal 自己的工作区：协议 v4、记忆、一条一个文件的需求池、specs、docs 与两个检查小工具，代码单独一个仓；建好的仓各做一次初始提交（分支 `main`）
-- 🔧 修复：创建时找不到 Git 会直接说「没找到 Git」，不再显示英文报错
-
-**v2.1.4**
-
-- 🔧 修复：会话状态和对话回顾不再把系统注入的消息当成你的任务显示
-- 🛠 Skills 管理切回来时先显示上次的结果，后台刷新完再更新，不再整页空白等待
-
-**v2.1.3**
-
-- 🛠 Skills 管理换成 macOS 原生风格双栏：装载总览看两个工具各装了多少、占多少上下文；左栏按近 30 天用没用分组；详情里每个工具一个开关
-- 🔧 修复：Codex 的 Skill 开关以前写进配置但 Codex 不认，现在改走 Codex 官方接口，写完核对，要么生效要么失败；以前关了没生效的会自动补关（先备份配置）
-- 🧹 插件页下线：插件的安装和开关交还各工具自己的命令行
-- 📄 文档查阅：子目录在根目录下正确缩进
-
-**v2.1.2**
-
-- 📄 文档查阅换成 macOS 原生风格：左栏像访达边栏的目录树，正文排版更好读（标题分层、表格数字不再断行、开头元数据和注释不再显示）
-- 🔌 模型接入新增 MiMo、智谱、Kimi 的 API 与 Coding Plan 渠道，每家单独填 Key、测一下、开终端
-- 📊 用量监测与对话回顾把 CodePal 在后台调用别家模型的记录也算进来（对话回顾里默认隐藏，勾选「自动调用」可见）
-- 🔧 修复：打开 CodePal 时不再重写内容没变的 `~/.claude/settings.json`，也不再多存备份
-
-**v2.1.1**
-
-- 🔧 修复：安装版里打开「会话状态」报「未找到内置会话状态模板」（v2.0.0 起就有）
-
-**v2.1.0**
-
-- 🔌 新增「模型接入」（macOS）：填 DeepSeek 的 Key 就能用它开 Claude Code；一键装终端命令 `codepal-deepseek-flash`，CodePal 关着也能用，不改你的 Claude 配置
-- 🧪 「测一下」直接告诉你能不能用；失败时说清是 Key 无效、余额不足、模型名不对还是连不上
-- 🤖 AI 在后台调用别家模型也走同一个命令，结果回到页面上
-- 💬 对话回顾：用别家模型开的会话，详情里标出模型名
-
-之前的里程碑版本：
-- **v2.0.0** — 界面换成 macOS 原生风格；会话状态与订阅管理；配置写入更安全
-- **v1.9.11** — 修正 Codex 额度窗口口径
-- **v1.9.10** — 网络诊断默认零公网请求；新建项目使用托管 Coding 协议 v3.1
-- **v1.5.2** — 稳定版发布 + 配置打包兜底 + 对话回顾恢复链路
-- **v1.4.5** — 对话回顾支持「启动历史对话」（复制 resume / 新终端启动）
-- **v1.2.6** — 对话回顾页上线
-
----
-
-## 贡献
-
-CodePal 目前是作者自用驱动的产品，**不提前规划功能列表**，遵循"用 → 痛 → 解决 → 沉淀"的飞轮。如果你有痛点，欢迎提 Issue；如果想贡献代码，建议先开 Issue 讨论。
-
----
+CodePal 是作者自用驱动的项目，遵循「用 → 痛 → 解决 → 沉淀」。欢迎提交 Issue 反馈痛点；如需贡献代码，建议先开 Issue 沟通。
 
 ## License
 
