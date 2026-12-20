@@ -32,7 +32,7 @@ const empty = (planId, name) => ({
   today: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
   cycle: null,
   usage: null,
-  loading: false,
+  loading: true,
   error: null,
   acting: false
 });
@@ -265,7 +265,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
         release(id);
         if (apply(id, result.data, kind === 'action')) void query(id);
         if (changed && kind !== 'action') toast.current?.({
-          message: `${NAMES[id]} 订阅已更新`,
+          message: '已保存',
           type: 'success'
         });
         return result;
@@ -274,7 +274,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
           loading: false
         }));
         toast.current?.({
-          message: `${NAMES[id]} 订阅更新失败`,
+          message: kind === 'save' ? '保存失败' : `${NAMES[id]} 订阅更新失败`,
           type: 'error'
         });
         // 被拒（账本在别处变过）或没写成：垫着的卡留着，马上重读一次，卡片不停在「—」

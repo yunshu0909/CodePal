@@ -1,155 +1,113 @@
-/** 订阅管理页样式（Native+ 新样式页面）：只放本页专属结构；颜色与字体只用全局变量。 @module pages/plan/plan */
-/* 页面外壳、字体基线、滚动区由 PageShell native 与 styles/native.css 统一提供 */
-.plan-page .plan-cards {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+/** 订阅管理页样式（3.0.1 D4 定稿）：只用全局变量，结构按 800×600 / 720×500 不横向滚。 @module pages/plan/plan */
+.plan-page .plan-scroll { display: flex; flex-direction: column; min-height: 0; }
+.plan-page .plan-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plan-page .plan-head .np-glabel { flex: 1; min-width: 0; margin: 0 4px; white-space: nowrap; }
+.plan-page .plan-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.plan-page .plan-card { min-width: 0; }
+.plan-page .plan-card.plan-paused > *:not(.plan-card-hd) { opacity: .45; }
+.plan-page .plan-card-hd { min-width: 0; }
+.plan-page .plan-card-title { min-width: 0; }
+.plan-page .plan-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-page .plan-card-acts { flex: none; gap: 8px; }
+.plan-page .plan-tag { margin-right: 0; }
+.plan-page .plan-app { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--plan-c, var(--ic-gray)); display: grid; place-items: center; box-shadow: inset 0 -.5px 0 rgba(0,0,0,.18), 0 .5px 1px rgba(0,0,0,.1); }
+.plan-page .plan-app svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plan-page .plan-app-claude { --plan-c: var(--tool-claude); }
+.plan-page .plan-app-codex { --plan-c: var(--tool-codex); }
+.plan-page .plan-app-google { --plan-c: var(--ic-blue); }
+.plan-page .plan-app-zhipu { --plan-c: var(--ic-teal); }
+.plan-page .plan-app-kimi { --plan-c: var(--ic-gray); }
+.plan-page .plan-app-minimax { --plan-c: var(--ic-red); }
+.plan-page .plan-app-bailian { --plan-c: var(--ic-orange); }
+.plan-page .plan-app-volcengine { --plan-c: var(--ic-purple); }
+.plan-page .plan-app-qianfan { --plan-c: var(--ic-blue); }
+.plan-page .plan-app-deepseek { --plan-c: var(--ic-teal); }
+.plan-page .plan-app-custom { --plan-c: var(--ic-brown); }
 
-.plan-page .plan-card.plan-paused > *:not(.plan-hd) { opacity: .45; }
-.plan-page .plan-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.plan-page .plan-hd b { font-size: 14px; font-weight: 700; letter-spacing: -.01em; display: inline-flex; align-items: center; gap: 8px; }
-.plan-page .plan-hd b .plan-type { font-size: 11px; font-weight: 500; color: var(--fg-3); margin-left: -2px; }
-.plan-page .plan-hd b .plan-app { width: 20px; height: 20px; border-radius: 6px; background: var(--plan-c); display: grid; place-items: center; box-shadow: inset 0 -.5px 0 rgba(0,0,0,.18), 0 .5px 1px rgba(0,0,0,.1); }
-.plan-page .plan-hd b .plan-app svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.plan-page .plan-hd > span { display: flex; align-items: center; min-width: 0; }
-.plan-page .plan-hd .plan-set { font-size: 11px; color: var(--fg-3); cursor: default; position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plan-page .plan-hd .plan-set u { text-decoration: none; color: var(--fg-2); }
-.plan-page .plan-hd .plan-set:hover u { color: var(--blue-fg); }
-.plan-page .plan-hd .plan-tag { margin-right: 6px; }
-.plan-page .plan-top { display: flex; align-items: center; gap: 18px; margin-top: 10px; min-width: 0; }
-.plan-page .plan-top .plan-xw { display: flex; flex-direction: column; min-width: 96px; }
-.plan-page .plan-top .plan-x { font-family: var(--num); font-size: 40px; font-weight: 700; line-height: 44px; letter-spacing: -.02em; color: var(--blue-fg); white-space: nowrap; }
-.plan-page .plan-top .plan-x.plan-bad { color: var(--red-fg); }
-.plan-page .plan-top .plan-x.plan-na { color: var(--fg-4); }
-.plan-page .plan-paused .plan-top .plan-x { color: var(--fg-2); }
-.plan-page .plan-top .plan-sub { font-size: 12px; line-height: 14px; color: var(--fg-2); font-weight: 500; margin-top: 2px; white-space: nowrap; }
-.plan-page .plan-top .plan-sub.plan-bad, .plan-page .plan-top .plan-sub.plan-link, .plan-page .plan-top .plan-sub.plan-st { font-weight: 500; color: var(--fg-2); }
-.plan-page .plan-top .plan-sub.plan-bad { color: var(--red-fg) !important; }
-.plan-page .plan-top .plan-sub.plan-link { color: var(--blue-fg) !important; }
-.plan-page .plan-kv { border-collapse: collapse; flex: 0 0 auto; min-width: 0; font-size: 12px; margin-left: auto; }
-.plan-page .plan-kv td { padding: 2px 0; line-height: 16px; white-space: nowrap; }
-.plan-page .plan-kv td:first-child { color: var(--fg-3); width: 60px; }
-.plan-page .plan-kv td:last-child { font-family: var(--num); font-weight: 600; text-align: right; min-width: 96px; }
-.plan-page .plan-kv td:last-child.plan-link { color: var(--blue-fg); }
-.plan-page .plan-kv .plan-period-bar { display: inline-block; width: 56px; height: 3px; border-radius: 2px; background: var(--track); vertical-align: 2px; margin-right: 6px; }
-.plan-page .plan-kv .plan-period-bar i { display: block; height: 100%; background: var(--blue); border-radius: 2px; }
-.plan-page .plan-kv .plan-period-bar i.plan-warn { background: var(--orange-fg); }
-.plan-page .plan-kv .plan-period-bar i.plan-dead { background: var(--red-fg); }
-.plan-page .plan-kv .plan-period-bar i.plan-off { background: var(--fg-4); }
-.plan-page .plan-kv .plan-left.plan-warn { color: var(--orange-fg); }
-.plan-page .plan-kv .plan-left.plan-dead { color: var(--red-fg); }
-.plan-page .plan-kv .plan-left.plan-off { color: var(--fg-2); }
-.plan-page .plan-kv .plan-range { color: var(--fg-3); font-weight: 400; font-family: inherit; margin-right: 8px; }
-.plan-page .plan-kv .plan-nv { display: inline-block; width: 16px; text-align: center; color: var(--fg-3); font-weight: 500; font-family: inherit; cursor: default; }
-.plan-page .plan-kv .plan-nv.plan-off { color: var(--track); }
-.plan-page .plan-kv .plan-nv:not(:disabled):hover { color: var(--blue-fg); }
-.plan-page .plan-models { margin-top: 12px; display: flex; flex-direction: column; }
-.plan-page .plan-mrow { grid-template-columns: 120px 1fr 64px; }
-.plan-page .plan-mrow .plan-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-page .plan-mrow .plan-nm::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--mc, var(--blue)); margin-right: 6px; vertical-align: 0; }
-.plan-page .plan-mrow .plan-v { text-align: right; font-family: var(--num); font-weight: 600; }
-.plan-page .plan-mrow.plan-model-other { color: var(--fg-3); }
-.plan-page .plan-mrow.plan-model-other .plan-model-bar i { background: var(--fg-4); }
-.plan-page .plan-empty { font-size: 12px; color: var(--fg-3); margin-top: 12px; }
-.plan-page .plan-actions { display: flex; gap: 8px; margin-top: 12px; }
-.plan-page .plan-note { font-size: 11px; color: var(--fg-3); margin-top: 8px; }
-.plan-page /* 骨架 */
-  .plan-sk .plan-x, .plan-page .plan-sk em, .plan-page .plan-sk .plan-nm, .plan-page .plan-sk .plan-v { color: transparent !important; background: rgba(0,0,0,.07); border-radius: 5px; }
-.plan-page .plan-sk .plan-model-bar i { background: rgba(0,0,0,.07) !important; }
-.plan-page .plan-sk .plan-kv td:last-child { color: transparent; }
-.plan-page .plan-sk .plan-kv td:last-child span { background: rgba(0,0,0,.07); border-radius: 4px; }
-.plan-page /* 弹层 */
-  .plan-kv td.plan-price { position: relative; }
-.plan-page .plan-kv td.plan-price u { text-decoration: none; }
-.plan-page .plan-kv td.plan-price:hover u { color: var(--blue-fg); }
-.plan-page .plan-pop { white-space: normal; text-align: left; position: absolute; top: 20px; right: -4px; z-index: 5; width: 250px; padding: 10px 12px 12px; font-weight: 400; }
-.plan-page .plan-pop::before { content: ""; position: absolute; top: -6px; right: 22px; width: 10px; height: 10px; background: #fff; transform: rotate(45deg); box-shadow: -.5px -.5px 0 rgba(0,0,0,.14); }
-.plan-page .plan-pop .plan-pop-title { font-weight: 600; font-size: 12.5px; }
-.plan-page .plan-pop .plan-pop-row { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 8px; margin-top: 7px; }
-.plan-page .plan-pop .plan-pop-row span { color: var(--fg-2); }
-.plan-page .plan-pop .plan-in.plan-focused { box-shadow: 0 0 0 3px rgba(43,127,255,.25), inset 0 0 0 .5px var(--blue); }
-.plan-page .plan-pop .plan-in.plan-readonly { background: var(--card); box-shadow: none; color: var(--fg-2); font-weight: 500; font-family: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plan-page .plan-pop .plan-check { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); }
-.plan-page .plan-pop .plan-check i { width: 14px; height: 14px; border-radius: 4px; background: var(--blue); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.15); position: relative; }
-.plan-page .plan-pop .plan-check i::after { content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 3.5px; height: 7px; border: solid #fff; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
-.plan-page .plan-pop .plan-hint { font-size: 10.5px; color: var(--fg-3); margin-top: 8px; line-height: 14px; }
-.plan-page .plan-pop .plan-hint.plan-warn { color: var(--orange-fg); }
+.plan-page .plan-hero-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: nowrap; }
+.plan-page .plan-hero { flex: none; }
+.plan-page .plan-hero.na { color: var(--fg-4); }
+.plan-page .plan-hero.plan-dead { color: var(--fg-3); }
+.plan-page .plan-when { font-family: var(--num); font-size: 12px; font-weight: 500; color: var(--fg-2); white-space: nowrap; }
+.plan-page .plan-back { flex: none; font-size: 12px !important; }
+.plan-page .plan-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-page .plan-ok { color: var(--green); font-weight: 600; }
+.plan-page .plan-warn { color: var(--orange-fg); font-weight: 600; }
+.plan-page .plan-hero-na { margin-top: 10px; }
+.plan-page .plan-hero-hint { max-width: 100%; }
+.plan-page .plan-missing-sub { margin-top: 2px; }
+.plan-page .plan-missing-row { margin-top: 10px; font-size: 12px; }
+.plan-page .plan-missing-st { font-size: 12px; font-weight: 500; white-space: normal; }
+.plan-page .plan-fill-price { font-size: 12px !important; height: 24px; }
+.plan-page .plan-errline { margin-top: 10px; align-items: center; }
+.plan-page .plan-errline > span { min-width: 0; overflow-wrap: anywhere; }
+.plan-page .plan-errline .btn { margin-left: auto; flex: none; }
+.plan-page .plan-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.plan-page .plan-note { font-size: 11px; line-height: 15px; color: var(--fg-3); margin-top: 8px; }
 
-.plan-page .plan-app-claude {--plan-c:var(--tool-claude)}
-.plan-page .plan-app-codex {--plan-c:var(--tool-codex)}
-.plan-page .plan-price-button, .plan-page .plan-nv {display:inline-flex;justify-content:center;align-items:center;height:auto;min-height:0;gap:0;padding:0;border:0;border-radius:0;box-shadow:none;background:transparent;font:inherit;color:inherit;line-height:16px}
-.plan-page .plan-price-button:hover {color:var(--blue-fg);background:transparent}
-.plan-page .plan-price-button.plan-link {color:var(--blue-fg)}
-.plan-page .plan-nv {width:16px;color:var(--fg-3);font-weight:500}
-.plan-page .plan-nv:disabled {color:var(--track);opacity:1;cursor:default;pointer-events:none}
-.plan-page .plan-nv:not(:disabled):hover {color:var(--blue-fg);background:transparent}
-.plan-page .plan-model-0 {--mc:var(--m0)}
-.plan-page .plan-model-1 {--mc:var(--m1)}
-.plan-page .plan-model-2 {--mc:var(--m2)}
-.plan-page .plan-model-3 {--mc:var(--m3)}
-.plan-page .plan-model-4 {--mc:var(--m4)}
-.plan-page .plan-model-5 {--mc:var(--m5)}
-.plan-page .plan-sk .plan-price-button {color:transparent;background:rgba(0,0,0,.07);border-radius:4px}
-.plan-page .plan-pop .plan-in input {min-width:0;width:100%;border:0;background:transparent;padding:0;font:inherit;color:var(--fg);outline:none}
-.plan-page .plan-pop .plan-in input.plan-day-input {width:28px;flex:none;text-align:center}
-.plan-page .plan-pop .plan-in:focus-within {box-shadow:0 0 0 3px rgba(43,127,255,.25),inset 0 0 0 .5px var(--blue)}
-.plan-page .plan-pop .plan-in:has(input[aria-invalid="true"]) {box-shadow:inset 0 0 0 .5px var(--red-fg)}
-.plan-page .plan-pop .plan-check input {appearance:none;position:relative;width:14px;height:14px;margin:0;flex:none;border-radius:4px;background:#fff;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2)}
-.plan-page .plan-pop .plan-check input:checked {background:var(--blue)}
-.plan-page .plan-pop .plan-check input:checked::after {content:"";position:absolute;left:4.5px;top:1.5px;width:3.5px;height:7px;border:solid #fff;border-width:0 1.8px 1.8px 0;transform:rotate(45deg)}
-.plan-page .plan-pop .plan-check input:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+.plan-page .plan-pstrip { display: grid; gap: 2px; align-items: end; margin-top: 14px; padding-top: 10px; box-shadow: inset 0 .5px 0 rgba(0,0,0,.08); }
+.plan-page .plan-pbar { appearance: none; border: 0; background: transparent; padding: 2px 0; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 72px; gap: 4px; font: inherit; cursor: default; min-width: 0; width: 100%; }
+.plan-page .plan-pbar:hover .plan-pb i { opacity: .7; }
+.plan-page .plan-pbar:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.plan-page .plan-pbar .plan-pv { font-family: var(--num); font-size: 10.5px; font-weight: 500; color: var(--fg-3); line-height: 12px; white-space: nowrap; }
+.plan-page .plan-pbar .plan-pb { width: 10px; display: flex; align-items: flex-end; }
+.plan-page .plan-pbar .plan-pb i { display: block; width: 100%; border-radius: 3px; background: var(--blue); opacity: .3; }
+.plan-page .plan-pbar .plan-pl { font-size: 10.5px; color: var(--fg-3); line-height: 12px; white-space: nowrap; }
+.plan-page .plan-pbar.on .plan-pv { color: var(--blue-fg); font-weight: 700; }
+.plan-page .plan-pbar.on .plan-pb i { opacity: 1; }
+.plan-page .plan-pbar.on .plan-pl { color: var(--fg); font-weight: 600; }
+.plan-page .plan-pbar.under .plan-pb i { background: var(--orange-fg); }
+.plan-page .plan-pbar.under .plan-pv { color: var(--orange-fg); }
 
-.plan-page .plan-sk .plan-x {border-radius:8px}
-.plan-page .plan-sk .plan-sub {color:var(--fg-3)}
+.plan-page .plan-empty-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 240px; padding: 44px 16px; text-align: center; }
+.plan-page .plan-empty-icon { width: 36px; height: 36px; border-radius: 10px; margin-bottom: 6px; background: var(--ic-gray); }
+.plan-page .plan-empty-icon svg { width: 20px; height: 20px; }
+.plan-page .plan-empty-card b { font-size: 14px; font-weight: 700; }
+.plan-page .plan-empty-card p { margin: 0 0 8px; font-size: 12px; line-height: 16px; color: var(--fg-3); }
 
-.plan-page.plan-preview {margin:0;width:100%;overflow:visible}
+/* 锚点与弹层 */
+.plan-page .plan-add-anchor, .plan-page .plan-price-anchor, .plan-page .plan-assign-anchor { position: relative; display: inline-flex; }
+.plan-page .plan-pop { position: absolute; z-index: 5; top: 32px; right: 0; width: 290px; padding: 10px 12px 12px; font-weight: 400; text-align: left; white-space: normal; }
+.plan-page .plan-add-pop { width: 270px; right: 0; }
+.plan-page .plan-missing-pop { width: 320px; left: 0; right: auto; }
+.plan-page .plan-missing-pop::before { left: 22px; right: auto; }
+.plan-page .plan-price-pop .plan-pop-row, .plan-page .plan-add-pop .plan-pop-row, .plan-page .plan-missing-pop .plan-pop-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 7px; }
+.plan-page .plan-pop-row > span { color: var(--fg-2); white-space: nowrap; }
+.plan-page .plan-pop-row .plan-in { width: 100%; min-width: 0; }
+.plan-page .plan-pop-row .plan-readonly { min-width: 0; font-size: 12px; line-height: 16px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-page .plan-price-pop .plan-readonly { padding: 0 2px; }
+.plan-page .plan-currency { flex: none; margin-right: 4px; color: var(--fg-3); font-weight: 500; }
+.plan-page .plan-fee-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plan-page .plan-pop-row .plan-fee-row .plan-currency-select { width: 110px; flex: none; padding: 0 4px; }
+.plan-page .plan-pop-row .plan-fee-row .plan-price-input { flex: 1; width: auto; min-width: 0; }
+.plan-page .plan-in--select { padding: 0 6px; }
+.plan-page .plan-in--select select { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; font: inherit; color: var(--fg); outline: none; }
+.plan-page .plan-in.plan-busy { background: var(--card); box-shadow: none; }
+.plan-page .plan-in.plan-busy input, .plan-page .plan-in.plan-busy select { color: var(--fg-3); }
+.plan-page .plan-pop .np-pop-hint.plan-invalid-msg { margin-top: 6px; }
+.plan-page .plan-pop .np-pop-hint.plan-save-error { margin-top: 8px; }
+.plan-page .plan-pop-ft { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.plan-page .plan-invalid-msg, .plan-page .plan-save-error { font-weight: 500; }
+.plan-page .plan-missing-model { margin-top: 8px; }
+.plan-page .plan-missing-name { font-size: 12px; font-weight: 600; line-height: 16px; }
+.plan-page .plan-missing-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+.plan-page .plan-missing-grid .np-in { padding: 0 6px; }
+.plan-page .plan-missing-grid input { font-size: 11.5px; }
 
-/* Plan 历史周期：到头箭头的提示挂在外层 span；推算 / 自填标记；两种新弹层 */
-/* 感应区扩到约 24×24（外扩 4px 再用负边距抵消，不挤动周期行）；提示同本页弹层：白底、圆角、淡阴影 */
-.plan-page .plan-nv-wrap {position:relative;display:inline-flex;padding:4px;margin:-4px}
-.plan-page .plan-nv-tip {position:absolute;top:calc(100% + 2px);left:50%;transform:translateX(-50%);z-index:6;white-space:nowrap;padding:3px 8px;border-radius:6px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 4px 12px rgba(0,0,0,.12);font-family:inherit;font-size:12px;font-weight:400;line-height:16px;color:var(--fg);pointer-events:none;animation:plan-nv-tip-in .12s ease-out;transition:opacity .15s ease-out}
-.plan-page .plan-nv-tip.plan-leaving {opacity:0}
-@keyframes plan-nv-tip-in {from {opacity:0} to {opacity:1}}
-.plan-page .plan-kv .plan-est {margin-left:4px;font-family:inherit;font-size:10.5px;font-weight:500;color:var(--fg-3)}
-.plan-page .plan-mrow .plan-own {margin-left:5px;font-size:10.5px;font-weight:500;color:var(--fg-3)}
-.plan-page .plan-mrow .plan-v {position:relative}
-.plan-page .plan-pop.plan-pop-up {top:auto;bottom:22px}
-.plan-page .plan-pop.plan-pop-up::before {top:auto;bottom:-6px;box-shadow:.5px .5px 0 rgba(0,0,0,.14)}
-.plan-page .plan-pop .plan-pop-act {display:flex;align-items:center;gap:8px;margin-top:8px}
-.plan-page .plan-pop .plan-pop-sep {height:.5px;background:rgba(0,0,0,.1);margin:9px 0 2px}
-.plan-page .plan-pop .plan-pop-lab {font-size:11px;color:var(--fg-3);margin-top:7px}
-.plan-page .plan-pop .plan-pop-grid {display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;margin-top:5px}
-.plan-page .plan-pop .plan-pop-grid .plan-pop-row {grid-template-columns:38px 1fr;gap:4px;margin-top:0}
-.plan-page .plan-pop .plan-in.plan-busy {background:var(--card);box-shadow:none}
-.plan-page .plan-pop .plan-in.plan-busy input {color:var(--fg-3)}
-.plan-page .plan-pop .plan-hint.plan-bad {color:var(--red-fg)}
-.plan-page .plan-pop .plan-pop-clear {height:auto;min-height:0;padding:0;margin-top:8px;border:0;box-shadow:none;background:transparent;font-size:11px;color:var(--blue-fg)}
-.plan-page .plan-pop .plan-pop-clear:hover:not(:disabled) {background:transparent;color:var(--blue-fg);text-decoration:underline}
-
-/* 3.0.0：套餐清单、渠道、未归套餐（沿用上面的卡片、弹层、模型行样式，只补新元素） */
-.plan-page .plan-app-google {--plan-c:var(--ic-blue)}
-.plan-page .plan-app-zhipu {--plan-c:var(--ic-teal)}
-.plan-page .plan-app-kimi {--plan-c:var(--ic-gray)}
-.plan-page .plan-app-minimax {--plan-c:var(--ic-red)}
-.plan-page .plan-app-bailian {--plan-c:var(--ic-orange)}
-.plan-page .plan-app-volcengine {--plan-c:var(--ic-purple)}
-.plan-page .plan-app-qianfan {--plan-c:var(--ic-blue)}
-.plan-page .plan-app-deepseek {--plan-c:var(--ic-teal)}
-.plan-page .plan-app-custom {--plan-c:var(--ic-brown)}
-.plan-page .plan-hd .plan-hd-right { gap: 4px; }
-.plan-page .plan-channel-anchor, .plan-page .plan-add-anchor { position: relative; display: inline-flex; }
-.plan-page .plan-channel-button { font-size: 11px; color: var(--fg-3); }
-.plan-page .plan-channels { margin-top: 4px; font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-page .plan-pop.plan-pop-wide { width: 360px; top: 26px; }
-.plan-page .plan-route-row { display: grid; grid-template-columns: 120px 1fr auto 24px; gap: 6px; align-items: center; margin: 4px 0; }
-.plan-page .plan-route-row select, .plan-page .plan-pop-row select { width: 100%; border: 0; background: transparent; font: inherit; color: inherit; outline: none; }
-.plan-page .plan-route-tail { font-size: 11px; color: var(--fg-3); font-family: var(--num); white-space: nowrap; }
-.plan-page .plan-pop-actions { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px; align-items: center; margin-top: 8px; }
-.plan-page .plan-danger-link { color: var(--red-fg, #d70015); }
-.plan-page .plan-add-menu { width: 300px; top: 30px; right: 0; max-height: 420px; overflow: auto; }
-.plan-page .plan-add-group + .plan-add-group { margin-top: 6px; }
-.plan-page .plan-add-item { display: flex; width: 100%; justify-content: space-between; gap: 8px; text-align: left; }
-.plan-page .plan-add-hint { font-size: 11px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
-.plan-page .plan-unassigned-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px auto 92px; gap: 8px; align-items: center; }
-.plan-page .plan-unassigned-tokens { font-family: var(--num); color: var(--fg-2); text-align: right; }
-.plan-page .plan-unassigned-row.plan-ambiguous .plan-nm::before { background: var(--ic-orange); }
-.plan-page .plan-assign { font: inherit; font-size: 11px; color: var(--fg-2); background: transparent; border: .5px solid var(--sep, rgba(0,0,0,.15)); border-radius: 6px; padding: 1px 4px; }
-.plan-page .plan-add-item .btn__label { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; }
-.plan-page .plan-unassigned { margin-top: 12px; }
+/* 没算进订阅的用量 */
+.plan-page .plan-unassigned-section { margin-top: 16px; }
+.plan-page .plan-unassigned-section .np-glabel { margin: 0 4px 6px; }
+.plan-page .plan-unassigned-card { padding: 0 14px; }
+.plan-page .plan-unassigned-row { gap: 12px; min-width: 0; }
+.plan-page .plan-unassigned-row .lf { flex: 1; min-width: 0; }
+.plan-page .plan-unassigned-row .lb { overflow: hidden; text-overflow: ellipsis; }
+.plan-page .plan-unassigned-row .ds { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-page .plan-unassigned-acts { display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.plan-page .plan-amt { font-family: var(--num); font-weight: 600; font-size: 12px; white-space: nowrap; }
+.plan-page .plan-amt span { font-weight: 500; color: var(--fg-2); }
+.plan-page .plan-assign-button { font-size: 11.5px; }
+.plan-page .plan-assign-menu { width: 220px; right: 0; top: 30px; }
+.plan-page .plan-assign-menu--up { top: auto; bottom: 30px; }
+.plan-page .plan-menu-item { grid-template-columns: minmax(0, 1fr); padding: 6px 8px 6px 12px; }
+.plan-page .plan-unassigned-note { padding: 8px 0; }
+.plan-page .plan-glabel .cnt { margin-left: auto; font-weight: 400; font-family: var(--num); }
