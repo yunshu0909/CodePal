@@ -1,7 +1,7 @@
 /**
  * User-filled model prices for subscription cost queries.
- * - Highest pricing priority: local > cloud cache > packaged > hardcoded.
- * - One flat price per model for every date; clearing falls back to the catalog.
+ * - Used only when the merged pricing catalog has no valid price for that model; records are kept if the catalog later adds one.
+ * - One flat price per model for every date; clearing removes the stored fallback.
  * @module electron/services/plan/planPriceOverrideService
  */
 const OVERRIDES_KEY = 'planPriceOverridesV1';

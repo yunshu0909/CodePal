@@ -1,0 +1,115 @@
+/* @vitest-environment node */
+/** D1 U-04 / P-04：价格表补三个 OpenAI 官方价；自填价只在价格表缺有效价时生效。 @module tests/plan/pricing301d1 */
+import { it, expect } from 'vitest'
+import { createRequire } from 'node:module'
+import pricing from '../../src/config/pricing.json'
+import { normalizeModelKey } from '../../electron/services/modelAlias.mjs'
+import { calculateCosts } from '../../src/store/costCalculator.js'
+
+const require = createRequire(import.meta.url)
+const { HARDCODED_PRICING_FALLBACK: fallback, validatePricing } = require('../../electron/services/registries/pricingRegistry')
+const { getEffectivePricing, aggregatePlanCosts } = require('../../electron/services/plan/planUsageService')
+const { createPlanPriceOverrideService } = require('../../electron/services/plan/planPriceOverrideService')
+
+const NEW_MODELS = {
+  'gpt-6-3-astra': { displayName: 'GPT-6.3 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+  'gpt-6-2-sol': { displayName: 'GPT-6.2 Sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  'gpt-6-2-astra': { displayName: 'GPT-6.2 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+}
+
+const base = (models, extra = {}) => ({ version: '2026-12-20', exchangeRate: 7, models, aliases: {}, ...extra })
+const price = (input, extra = {}) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0, ...extra })
+const rec = (timestamp, model, input = 1e6) => ({
+  timestamp,
+  model,
+  input,
+  output: 0,
+  cacheRead: 0,
+  cacheCreate: 0,
+  source: 'codex',
+})
+
+it('U-04 价格表与兜底表按同一顺序补上三个 OpenAI 官方价，带点模型名能归一命中', async () => {
+  for (const [key, entry] of Object.entries(NEW_MODELS)) {
+    expect(pricing.models[key], key).toEqual(entry)
+    expect(fallback.models[key], key).toEqual(entry)
+  }
+  expect(validatePricing(pricing).valid).toBe(true)
+  // 两处顺序一致：三个新键在各自文件里按同一相对顺序出现
+  const newOrder = ['gpt-6-3-astra', 'gpt-6-2-sol', 'gpt-6-2-astra']
+  const relativeOrder = (keys) => keys.filter((key) => newOrder.includes(key))
+  expect(relativeOrder(Object.keys(pricing.models))).toEqual(newOrder)
+  expect(relativeOrder(Object.keys(fallback.models))).toEqual(newOrder)
+
+  expect(normalizeModelKey('gpt-6.3-astra')).toBe('gpt-6-3-astra')
+  expect(normalizeModelKey('gpt-6.2-sol')).toBe('gpt-6-2-sol')
+  expect(normalizeModelKey('gpt-6.2-astra')).toBe('gpt-6-2-astra')
+
+  const dotted = ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra']
+  const expectedCost = { 'gpt-6.3-astra': 58.4, 'gpt-6.2-sol': 14.6, 'gpt-6.2-astra': 58.4 }
+  for (const name of dotted) {
+    const result = calculateCosts([{ name, input: 1e6, output: 1e6, cacheRead: 1e6, cacheCreate: 1e6 }])
+    expect(result.modelCosts.get(name), name).toBeCloseTo(expectedCost[name], 6)
+    // 主进程订阅费用同样按归一后的模型名命中
+    const aggregated = await aggregatePlanCosts('codex', [rec('2026-12-20T04:00:00Z', name, 1e6)], pricing)
+    const row = aggregated.models.find((m) => m.key === normalizeModelKey(name))
+    expect(row, name).toBeTruthy()
+    expect(row.cost, name).toBeCloseTo(NEW_MODELS[normalizeModelKey(name)].input, 6)
+  }
+  // 兜底表单独也能算
+  const fromFallback = await aggregatePlanCosts('codex', [rec('2026-12-20T04:00:00Z', 'gpt-6.3-astra', 1e6)], fallback)
+  expect(fromFallback.total).toBeCloseTo(8, 6)
+})
+
+it('P-04 自填价只在价格表没有该模型的有效价时生效，自填记录仍在', async () => {
+  const packaged = base({ 'gpt-5-5': price(1, { output: 1, cacheRead: 1, cacheWrite: 1 }) })
+  const remote = base({
+    'gpt-5-5': price(2, { output: 2, cacheRead: 2, cacheWrite: 2 }),
+    'gpt-6-3-astra': price(8, { output: 40, cacheRead: 0.4, cacheWrite: 10 }),
+  })
+  const data = {}
+  const store = { get: (k) => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v) } }
+  const overrides = createPlanPriceOverrideService({ store })
+  overrides.set('gpt-5.5', price(3, { output: 3, cacheRead: 3, cacheWrite: 3 }))
+  overrides.set('gpt-6.3-astra', price(99, { output: 99, cacheRead: 99, cacheWrite: 99 }))
+  overrides.set('gpt-7', price(4, { output: 4, cacheRead: 4, cacheWrite: 4 }))
+
+  const snapshot = getEffectivePricing(packaged, remote, overrides.list())
+  // 官方价优先（远端合并价）；自填被忽略，但记录还在
+  expect(snapshot.models['gpt-5-5']).toMatchObject({ input: 2, output: 2 })
+  expect(snapshot.models['gpt-6-3-astra']).toMatchObject({ input: 8, output: 40 })
+  expect(snapshot.models['gpt-5-5'].own).toBeUndefined()
+  expect(snapshot.models['gpt-6-3-astra'].own).toBeUndefined()
+  expect(overrides.list()['gpt-5-5'].input).toBe(3)
+  expect(overrides.list()['gpt-6-3-astra'].input).toBe(99)
+  // 价格表没有的模型：自填生效并标 own
+  expect(snapshot.models['gpt-7']).toMatchObject({ input: 4, output: 4, own: true })
+
+  const costs = await aggregatePlanCosts(
+    'codex',
+    [
+      rec('2026-12-20T04:00:00Z', 'gpt-5.5', 1e6),
+      rec('2026-12-20T04:00:00Z', 'gpt-6.3-astra', 1e6),
+      rec('2026-12-20T04:00:00Z', 'gpt-7', 1e6),
+    ],
+    snapshot
+  )
+  expect(costs.models.find((m) => m.key === 'gpt-5-5')).toMatchObject({ cost: 2, own: false })
+  expect(costs.models.find((m) => m.key === 'gpt-6-3-astra')).toMatchObject({ cost: 8, own: false })
+  expect(costs.models.find((m) => m.key === 'gpt-7')).toMatchObject({ cost: 4, own: true })
+})
+
+it('P-04 价格表里有条目但价格不完整/无效时，自填价仍可补上', () => {
+  const packaged = base({ 'gpt-bad': { displayName: 'GPT Bad', input: 1 } })
+  const snapshot = getEffectivePricing(packaged, undefined, { 'gpt-bad': price(5) })
+  expect(snapshot.models['gpt-bad']).toMatchObject({ displayName: 'GPT Bad', input: 5, output: 0, cacheRead: 0, cacheWrite: 0, own: true })
+})
+
+it('P-04 自填价匹配走与模型聚合相同的归一化 key', () => {
+  const data = {}
+  const store = { get: (k) => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v) } }
+  const overrides = createPlanPriceOverrideService({ store })
+  overrides.set('GPT-7.5 Nova', price(6))
+  const snapshot = getEffectivePricing(base({}), undefined, overrides.list())
+  expect(snapshot.models[normalizeModelKey('GPT-7.5 Nova')]).toMatchObject({ input: 6, own: true })
+})

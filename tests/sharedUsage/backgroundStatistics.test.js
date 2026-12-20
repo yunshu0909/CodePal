@@ -55,15 +55,21 @@ it('TC-002 BACKGROUND_STATISTICS keeps legacy object verbatim and adds backgroun
   expect(d.entries.get('2026-09-27').legacy).toEqual(legacy)
   await expect(restarted.getPlanTokens('codex', {start:'2026-09-27',end:'2026-09-28'})).rejects.toThrow('SOURCE_UNVERIFIABLE')
 })
-it('TC-002 BACKGROUND_STATISTICS failure marks day/range failed, preserves plan and retries only failed source, tick refreshes live partition', async () => {
+it('U-05 TC-002 BACKGROUND_STATISTICS failure keeps day ready with failedSources, preserves plan and retries only failed source, tick refreshes live partition', async () => {
   const d = fixture()
   d.background.scan.mockRejectedValueOnce(Error('EACCES'))
   const s = createSharedUsageStatistics({ ...d.deps, background:d.background })
   await s.ensureRange('2026-09-27','2026-09-28')
-  await expect(s.readLegacyDay('2026-09-27',{ensure:true})).rejects.toThrow('SOURCE_FAILED')
+  const partial = await s.readLegacyDay('2026-09-27',{ensure:true})
+  expect(partial.summary.total).toBe(57)
   const c = await s.getCalendar({month:'2026-09'})
-  expect(c.days['2026-09-27'].status).toBe('failed')
-  expect(c.complete).toBe(false)
+  expect(c.days['2026-09-27'].status).toBe('ready')
+  expect(c.days['2026-09-27'].total).toBe(57)
+  expect(c.days['2026-09-27'].sources.codepal).toBeUndefined()
+  expect(c.days['2026-09-27'].failedSources).toEqual([
+    expect.objectContaining({ id: 'codepal', code: 'EACCES', path: expect.stringMatching(/^~/) }),
+  ])
+  expect(c.complete).toBe(true)
   expect((await s.getPlanTokens('codex',{start:'2026-09-27',end:'2026-09-28'})).records).toHaveLength(1)
   d.scanFn.mockClear()
   await s.getCalendar({month:'2026-09',retryDate:'2026-09-27'})

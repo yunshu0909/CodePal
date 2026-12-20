@@ -2,7 +2,7 @@
  * Source-aware subscription API equivalent costs.
  * - Normalize aliases before vendor eligibility and pricing.
  * - Freeze one merged effective pricing snapshot for every query.
- * - Price each record by its Beijing date; user-filled prices override the catalog.
+ * - Price each record by its Beijing date; user-filled prices only fill models the catalog has no valid price for.
  * @module electron/services/plan/planUsageService
  */
 const {
@@ -44,7 +44,7 @@ function getEffectivePricing(packaged = pricingRegistrySpec.packaged || pricingR
   } : packaged;
   const snapshot = structuredClone(merged);
   snapshot.models = { ...snapshot.models };
-  for (const [key, rates] of Object.entries(overrides || {})) if (validRates(rates)) snapshot.models[key] = {
+  for (const [key, rates] of Object.entries(overrides || {})) if (validRates(rates) && !validRates(snapshot.models[key])) snapshot.models[key] = {
     ...(snapshot.models[key]?.displayName ? { displayName: snapshot.models[key].displayName } : {}),
     ...Object.fromEntries(RATE_FIELDS.map(field => [field, rates[field]])),
     own: true

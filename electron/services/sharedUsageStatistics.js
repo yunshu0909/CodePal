@@ -27,6 +27,11 @@ const {
 const { createBackgroundUsageService } = require('./backgroundUsageService')
 const { createLogScanWindowContext } = require('../logScanner')
 const { createExtraSourceAdapters } = require('./usageSources')
+const { agyRoots } = require('./usageLogScan/agy')
+const { zcodeRoots } = require('./usageLogScan/zcode')
+const { kimiRoots } = require('./usageLogScan/kimi')
+const { minimaxRoots } = require('./usageLogScan/minimax')
+const { backgroundProjectsDir } = require('../platform/modelPaths')
 const { claudeProjectsDir, codexSessionsDir, effectiveEnv } = require('../platform/toolPaths')
 // 旧账（只有总数的旧版日缓存）覆盖的就是这三家；重建判断只比较它们（3.0.0 计划第 10 节第 3 条）
 const SOURCES = ['claude', 'codex', 'dsh'],
@@ -51,6 +56,31 @@ const sourcePath = (home, id, env) =>
     : id === 'codex'
       ? codexSessionsDir({ homeDir: home, env })
       : path.join(home, '.dsh', 'sessions')
+
+/** One place for every source's root directory, used for failure reasons and home shortening. */
+function sourceRootPath(id, { homeDir, env }) {
+  const options = { homeDir, env }
+  switch (id) {
+    case 'claude': return claudeProjectsDir(options)
+    case 'codex': return codexSessionsDir(options)
+    case 'dsh': return path.join(homeDir, '.dsh', 'sessions')
+    case 'agy': return agyRoots(options)[0]
+    case 'zcode': return zcodeRoots(options)[0]
+    case 'kimi': return kimiRoots(options)[0]
+    case 'minimax': return minimaxRoots(options)[0]
+    case 'codepal': return backgroundProjectsDir(options)
+    default: return path.join(homeDir, '.' + id)
+  }
+}
+
+/** Replace the home prefix with ~ for short, private failure paths. */
+function tildePath(root, homeDir) {
+  if (typeof root !== 'string' || !root) return root
+  const relative = path.relative(path.resolve(homeDir), path.resolve(root))
+  if (relative === '') return '~'
+  if (!relative.startsWith('..') && !path.isAbsolute(relative)) return '~/' + relative.split(path.sep).join('/')
+  return root
+}
 
 /** @param {string} home Tool home root. @returns {object} Atomic versioned disk storage. */
 function createStatisticsStorage(home = os.homedir()) {
@@ -366,6 +396,35 @@ function createSharedUsageStatistics({
   const recordsOf = (entry, ids = sourceIds) =>
     ids.flatMap((id) => (entry.sources[id]?.status === 'ready' ? entry.sources[id].records : []))
   const hasFailed = (entry) => sourceIds.some((id) => entry.sources[id]?.status === 'failed')
+  // 只有所有「有记录或该有记录」（非 missing）的来源都失败，整天才算 failed；部分失败仍返回读成功部分
+  const onlyFailed = (entry) => {
+    const active = sourceIds
+      .map((id) => entry.sources[id]?.status)
+      .filter((status) => status === 'ready' || status === 'failed')
+    return active.length > 0 && active.every((status) => status === 'failed')
+  }
+  const failedReasonOf = (id, src) => ({
+    code: String(src?.reason || 'UNKNOWN').slice(0, 80),
+    path: tildePath(sourceRootPath(id, { homeDir, env: toolEnv }), homeDir),
+  })
+  const failedSourceEntries = (entry) =>
+    sourceIds
+      .filter((id) => entry.sources[id]?.status === 'failed')
+      .map((id) => ({ id, ...failedReasonOf(id, entry.sources[id]) }))
+  const modelsOf = (records) => {
+    const models = {}
+    for (const [name, model] of aggregateByModel(records || [])) {
+      if (model.total > 0)
+        models[name] = {
+          input: model.input,
+          output: model.output,
+          cacheRead: model.cacheRead,
+          cacheCreate: model.cacheCreate,
+          total: model.total,
+        }
+    }
+    return models
+  }
 
   // Legacy data has no reliable source split. Add only the separate background partition at read time.
   function summaryOf(entry) {
@@ -383,22 +442,25 @@ function createSharedUsageStatistics({
     return result
   }
   function projectDay(entry) {
-    if (hasFailed(entry)) return { status: 'failed', error: '统计失败' }
+    const failedSources = failedSourceEntries(entry)
+    const status = onlyFailed(entry) ? 'failed' : 'ready'
     const summary = summaryOf(entry)
-    // 按工具分的 Token（用量页「按工具」看）；只有旧总数的日子，旧总数单列一项
+    // 按工具分的 Token（用量页「按工具」看）；只有旧总数的日子，旧总数单列一项（不带 models）
     const sources = {}
     for (const id of entry.legacy ? sourceIds.filter((i) => supplementary.has(i)) : sourceIds) {
       const src = entry.sources[id]
       if (src?.status !== 'ready') continue
-      const sum = src.records.reduce((acc, r) => acc + FIELDS.reduce((x, f) => x + r[f], 0), 0)
-      if (sum > 0) sources[id] = sum
+      const models = modelsOf(src.records)
+      const total = Object.values(models).reduce((sum, model) => sum + model.total, 0)
+      if (total > 0) sources[id] = { total, models }
     }
-    if (entry.legacy?.summary?.total > 0) sources.legacy = entry.legacy.summary.total
+    if (entry.legacy?.summary?.total > 0) sources.legacy = { total: entry.legacy.summary.total }
     return {
-      status: 'ready',
+      status,
       total: summary.summary.total,
       models: summary.models,
       sources,
+      failedSources,
       cached: Boolean(entry.legacy) || entry.date < dayKey(nowFn()),
       generatedAt: summary.generatedAt,
       ...(entry.legacy ? { legacy: true } : {}),
@@ -649,7 +711,7 @@ function createSharedUsageStatistics({
     const cutoff = new Date(dataCutoff || nowFn())
     if (!validDay(start) || !validDay(end) || end <= start) throw Error('INVALID_RANGE')
     if (midnight(start) >= cutoff)
-      return { records: [], pending: true, failedSources: [], legacyDays: [], presentSources: [], cutoff: cutoff.toISOString(), revision }
+      return { records: [], pending: true, failedSources: [], failedReasons: {}, legacyDays: [], presentSources: [], cutoff: cutoff.toISOString(), revision }
     const before = scans,
       started = performance.now(),
       keys = await ensureRange(start, end, { cutoff })
@@ -658,6 +720,7 @@ function createSharedUsageStatistics({
     const today = dayKey(nowFn())
     const records = [],
       failed = new Set(),
+      failedReasons = {},
       present = new Set(),
       legacyDays = []
     let pending = false
@@ -669,7 +732,10 @@ function createSharedUsageStatistics({
       for (const id of sourceIds) {
         const src = e.sources[id]
         if (!src) continue
-        if (src.status === 'failed') failed.add(id)
+        if (src.status === 'failed') {
+          failed.add(id)
+          if (!failedReasons[id]) failedReasons[id] = failedReasonOf(id, src)
+        }
         if (src.status !== 'missing') present.add(id)
         if (key < today && !src.complete && src.status !== 'failed') pending = true
         if (src.status !== 'ready') continue
@@ -680,6 +746,7 @@ function createSharedUsageStatistics({
       records,
       pending,
       failedSources: [...failed],
+      failedReasons,
       legacyDays,
       presentSources: [...present],
       cutoff: publishedCutoff.toISOString(),
@@ -695,7 +762,7 @@ function createSharedUsageStatistics({
       const legacy = await legacyRead(key)
       return legacy ? { ...legacy, calendarSourceChecked: false } : null
     }
-    if (hasFailed(entry)) {
+    if (onlyFailed(entry)) {
       if (ensure) throw Error('SOURCE_FAILED')
       return null
     }
@@ -710,7 +777,7 @@ function createSharedUsageStatistics({
     if (cutoff <= midnight(today)) throw Error('STATISTICS_PENDING')
     await ensureRange(today, nextDay(today), { cutoff })
     const entry = days.get(today)
-    if (hasFailed(entry)) throw Error('SOURCE_FAILED')
+    if (onlyFailed(entry)) throw Error('SOURCE_FAILED')
     if (entry.legacy)
       return {
         ...mergeDailySummaries([summaryOf(entry)]),
