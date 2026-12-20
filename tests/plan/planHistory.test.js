@@ -103,7 +103,7 @@ describe('订阅往期（接口 C）', () => {
     expect(c3).toMatchObject({
       id: 'c3',
       start: '2026-11-20',
-      end: '2026-12-19',
+      end: '2026-12-20',
       current: true,
       valueUSD: 15,
       breakevenDay: null,
@@ -294,6 +294,28 @@ describe('订阅往期（接口 C）', () => {
     const [cycle] = (await history('codex')).cycles
     expect(cycle.failedSources).toEqual([{ id: 'codex', code: 'UNKNOWN', path: '~/.codex/sessions' }])
     expect(JSON.stringify(cycle.failedSources)).not.toContain('secret.jsonl')
+  })
+
+
+  it('本期返回账本真实结束日，内部取统计和逐日累加只截到明天（算到今天）', async () => {
+    const cycles = [{ id: 'e1', start: '2026-12-05', end: '2027-01-05', price: 20 }]
+    const records = [
+      rec('2026-12-20', 'claude-sonnet-5-5', 10_000_000),
+      rec('2026-12-25', 'claude-sonnet-5-5', 20_000_000),
+    ]
+    const ledger = makeLedger(planOf('claude', cycles))
+    const statistics = makeStats(records)
+    const history = createPlanHistory({
+      ledger,
+      catalog,
+      statistics,
+      pricingFn: () => pricing,
+      nowFn: () => new Date('2026-12-20T04:00:00.000Z'),
+    })
+    const [cycle] = (await history('claude')).cycles
+    expect(cycle.end).toBe('2027-01-05')
+    expect(cycle.valueUSD).toBe(10)
+    expect(statistics.getRangeRecords).toHaveBeenCalledWith('2026-12-05', '2026-12-21')
   })
 
 })
