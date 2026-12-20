@@ -56,7 +56,7 @@ function pickScanEnv(env) {
 function createUsageSourceScanner({ homeDir = os.homedir(), env, platform, background, extraSources } = {}) {
   const toolEnv = effectiveEnv({ homeDir, env })
   const backgroundAdapter = background === undefined ? createBackgroundUsageService({ homeDir, env }) : background
-  const extraAdapters = extraSources === undefined ? createExtraSourceAdapters({ homeDir, env }) : extraSources
+  const extraAdapters = extraSources === undefined ? createExtraSourceAdapters({ homeDir, env, platform }) : extraSources
   const primaryScanners = { claude: scanClaudeLogs, codex: scanCodexLogs, dsh: scanDshLogs }
 
   /**

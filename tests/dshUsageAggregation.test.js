@@ -44,10 +44,7 @@ function makeDshRecord() {
 function makeDeps({ dshRecords = [makeDshRecord()], dshExists = true } = {}) {
   return {
     nowFn: () => NOW,
-    pathExistsFn: vi.fn(async (target) => {
-      const targetPath = String(target)
-      return targetPath.includes('.dsh') || targetPath.includes('Crewdeck') ? dshExists : true
-    }),
+    pathExistsFn: vi.fn(async (target) => (String(target).includes('.dsh') ? dshExists : true)),
     scanLogFilesInRangeFn: vi.fn(async () => ({ files: [], totalMatched: 0, scannedCount: 0, truncated: false })),
     listDshSessionLogsFn: vi.fn(async () => [
       { path: '/home/u/.dsh/sessions/proj/s1/session.v3.jsonl.zstd', mtime: new Date('2026-08-13T02:00:00Z') },
@@ -100,10 +97,7 @@ describe('TC-09 累计至今起点纳入 DSH', () => {
   it('DSH 缺失时退回两源较早者（不回归）', async () => {
     const result = await findEarliestLogDate({
       homeDir: '/home/u',
-      pathExistsFn: async (target) => {
-        const targetPath = String(target)
-        return !targetPath.includes('.dsh') && !targetPath.includes('Crewdeck')
-      },
+      pathExistsFn: async (target) => !String(target).includes('.dsh'),
       findEarliestClaudeDateFn: async () => '2026-08-20',
       findEarliestCodexDateFn: async () => '2026-08-25',
       findEarliestDshDateFn: vi.fn(async () => '2026-08-13'),

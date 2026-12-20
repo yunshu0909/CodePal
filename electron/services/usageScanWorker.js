@@ -53,9 +53,18 @@ function createUsageScanRequestHandler({ createWindowContextFn = createLogScanWi
   }
 
   function defaultScanSource(message) {
+    const rawEnv = message.env && typeof message.env === 'object' ? message.env : {}
+    const scanEnv = pickScanEnv(rawEnv)
+    // APPDATA 不进跨进程白名单（避免带出无关变量），Windows 子进程里照 dshUsageWorker 从自身环境兜底
+    if (!scanEnv.APPDATA) {
+      const appData = typeof rawEnv.APPDATA === 'string' && rawEnv.APPDATA
+        ? rawEnv.APPDATA
+        : process.env.APPDATA
+      if (typeof appData === 'string' && appData) scanEnv.APPDATA = appData
+    }
     const scanner = createUsageSourceScanner({
       homeDir: message.homeDir,
-      env: pickScanEnv(message.env || {}),
+      env: scanEnv,
       ...(message.platform ? { platform: message.platform } : {}),
     })
     return (source, start, end, options) => scanner.scanSource(source, start, end, options)

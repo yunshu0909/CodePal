@@ -14,8 +14,6 @@ const {
   findEarliestLogDate,
   findEarliestClaudeDate,
   findEarliestCodexDate,
-  findEarliestDshDate,
-  listDshSessionLogs,
 } = require('./usageLogScanService')
 const {
   DAILY_SUMMARY_SCHEMA_VERSION,
@@ -24,7 +22,7 @@ const {
   mergeDailySummaries,
 } = require('./dailySummaryService')
 const { createBackgroundUsageService } = require('./backgroundUsageService')
-const { createLogScanWindowContext, enumerateLogCandidates } = require('../logScanner')
+const { createLogScanWindowContext } = require('../logScanner')
 const { createExtraSourceAdapters } = require('./usageSources')
 const { createUsageSourceScanner } = require('./usageSourceScan')
 const { agyRoots } = require('./usageLogScan/agy')
@@ -34,11 +32,9 @@ const { minimaxRoots } = require('./usageLogScan/minimax')
 const { backgroundProjectsDir } = require('../platform/modelPaths')
 const {
   claudeProjectsDir,
-  claudeProjectsDirs,
-  claudeNewRootsDirs,
   codexSessionsDir,
-  dshSessionsDirs,
-  dshNewRootsDirs,
+  crewdeckDshSessionsDir,
+  crewdeckClaudeProjectsDir,
 } = require('../platform/toolPaths')
 // 旧账（只有总数的旧版日缓存）覆盖的就是这三家；重建判断只比较它们（3.0.0 计划第 10 节第 3 条）
 const SOURCES = ['claude', 'codex', 'dsh'],
@@ -55,11 +51,12 @@ const SCHEMA = 1,
   SEMANTICS = `source-day-v1:daily-${DAILY_SUMMARY_SCHEMA_VERSION}`,
   DAY = 86400000,
   EARLIEST_TTL = 3600000,
-  // 3.0.0 加了 agy / ZCode / Kimi Code / MiniMax Code：升级后要重新探测一次最早日
-  SOURCES_VERSION = 2,
-  // 3.0.2 起 dsh 读 DSH_HOME + Crewdeck dsh-home，Claude 读 Crewdeck 模型接入 claude-home：
-  // 根目录版本变化时，只补扫 dsh/claude 分区，旧缓存其余来源与已清理的旧日志保持原值。
-  ROOTS_VERSION = 1
+  // 3.0.0 加了 agy / ZCode / Kimi Code / MiniMax Code；3.0.2 加了 Crewdeck 的
+  // crewdeck-dsh / crewdeck-claude 两个补充来源：升级后要重新探测一次最早日
+  SOURCES_VERSION = 3
+// 补充来源对外仍只显示主来源名：Crewdeck 的 dsh 并进 DeepSeek Harness，claude 并进 Claude Code
+const SOURCE_ALIASES = { 'crewdeck-dsh': 'dsh', 'crewdeck-claude': 'claude' }
+const displaySourceId = (id) => SOURCE_ALIASES[id] || id
 const dayKey = (date) => new Date(new Date(date).getTime() + 8 * 3600000).toISOString().slice(0, 10)
 const midnight = (key) => new Date(key + 'T00:00:00+08:00')
 const validDay = (key) =>
@@ -72,13 +69,22 @@ const shiftMonth = (month, delta) => {
   const date = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + delta, 1))
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
 }
+const sourcePath = (home, id, env) =>
+  id === 'claude'
+    ? claudeProjectsDir({ homeDir: home, env })
+    : id === 'codex'
+      ? codexSessionsDir({ homeDir: home, env })
+      : path.join(home, '.dsh', 'sessions')
+
 /** One place for every source's root directory, used for failure reasons and home shortening. */
-function sourceRootPath(id, { homeDir, env }) {
-  const options = { homeDir, env }
+function sourceRootPath(id, { homeDir, env, platform }) {
+  const options = { homeDir, env, platform }
   switch (id) {
     case 'claude': return claudeProjectsDir(options)
     case 'codex': return codexSessionsDir(options)
     case 'dsh': return path.join(homeDir, '.dsh', 'sessions')
+    case 'crewdeck-dsh': return crewdeckDshSessionsDir(options)
+    case 'crewdeck-claude': return crewdeckClaudeProjectsDir(options)
     case 'agy': return agyRoots(options)[0]
     case 'zcode': return zcodeRoots(options)[0]
     case 'kimi': return kimiRoots(options)[0]
@@ -160,6 +166,7 @@ function createSharedUsageStatistics(options = {}) {
     legacyReadFn,
     nowFn = () => new Date(),
     env,
+    platform,
   } = options
   const injectedScan = Boolean(scanFn || sourceStatusFn)
   const background =
@@ -168,13 +175,13 @@ function createSharedUsageStatistics(options = {}) {
       : injectedScan
         ? null
         : createBackgroundUsageService({ homeDir, env })
-  // 新来源（agy / ZCode / Kimi Code / MiniMax Code）；注入了主扫描器的测试默认不带，要测就显式传
+  // 新来源（agy / ZCode / Kimi Code / MiniMax Code + Crewdeck 两个补充来源）；注入了主扫描器的测试默认不带，要测就显式传
   const extraSources =
     options.extraSources !== undefined
       ? options.extraSources
       : injectedScan
         ? {}
-        : createExtraSourceAdapters({ homeDir, env })
+        : createExtraSourceAdapters({ homeDir, env, platform })
   const backgroundDefault = options.background === undefined && !injectedScan
   const extraSourcesDefault = options.extraSources === undefined && !injectedScan
   const hasOwnScanExecutor = Object.prototype.hasOwnProperty.call(options, 'scanExecutor')
@@ -182,9 +189,9 @@ function createSharedUsageStatistics(options = {}) {
     if (hasOwnScanExecutor) return typeof options.scanExecutor === 'function' ? options.scanExecutor : null
     return typeof usageScanIsolatedRunner === 'function' ? usageScanIsolatedRunner : null
   }
-  const defaultScanner = createUsageSourceScanner({ homeDir, env, platform: options.platform, background, extraSources })
+  const defaultScanner = createUsageSourceScanner({ homeDir, env, platform, background, extraSources })
+  const rootOptions = { homeDir, env: defaultScanner.toolEnv, platform }
   const toolEnv = defaultScanner.toolEnv
-  const rootOptions = { homeDir, env: toolEnv, platform: options.platform }
   // Injected primary scanners stay isolated unless their test explicitly supplies a background adapter.
   const extraIds = Object.keys(extraSources || {})
   const sourceIds = [...SOURCES, ...(background ? ['codepal'] : []), ...extraIds]
@@ -205,12 +212,7 @@ function createSharedUsageStatistics(options = {}) {
     revision = 0,
     ticking = null,
     lastRunAt = null,
-    scans = 0,
-    rootsVersion = ROOTS_VERSION,
-    rootsPending = new Set(),
-    rootsPrepared = true,
-    rootsPreparedPromise = null,
-    metadataDirty = false,
+scans = 0,
     // 对外只读的已发布快照：只在队列任务结束时整体替换，队列外不读盘不写 days
     published = { days: new Map(), cutoff: null, revision: 0 }
   // 只有 Electron 主进程注入了执行器才走子进程；测试/Node 默认走同进程扫描
@@ -225,6 +227,7 @@ function createSharedUsageStatistics(options = {}) {
       end: new Date(end),
       homeDir,
       env: toolEnv,
+      ...(platform ? { platform } : {}),
       strictScan: true,
       windowKey: scanOptions?.windowKey ?? null,
       windowStart: scanOptions?.windowStart ? new Date(scanOptions.windowStart) : null,
@@ -236,41 +239,18 @@ function createSharedUsageStatistics(options = {}) {
       runWithIsolatedScan(id, start, end, scanOptions, () =>
         defaultScanner.scanSource(id, start, end, scanOptions)
       ))
-  function rootDirsForSource(id) {
-    if (id === 'claude') return claudeProjectsDirs(rootOptions)
-    if (id === 'dsh') return dshSessionsDirs(rootOptions)
-    return [id === 'codex' ? codexSessionsDir(rootOptions) : path.join(homeDir, '.' + id)]
-  }
-  function newRootDirsForSource(id) {
-    if (id === 'claude') return claudeNewRootsDirs(rootOptions)
-    if (id === 'dsh') return dshNewRootsDirs(rootOptions)
-    return []
-  }
-  async function directoryStatus(roots) {
-    let present = false
-    for (const root of roots) {
-      try {
-        const s = await fs.stat(root)
-        if (!s.isDirectory()) throw Error('SOURCE_NOT_DIRECTORY')
-        present = true
-      } catch (e) {
-        if (e.code === 'ENOENT') continue
-        throw e
-      }
-    }
-    return present ? 'present' : 'missing'
-  }
   const primaryStatus =
     sourceStatusFn ||
     (async (id) => {
-      let roots = rootDirsForSource(id)
-      if (id === 'claude' && background?.coversPrimary && (await background.coversPrimary())) {
-        const primary = claudeProjectsDir(rootOptions)
-        const primaryKey = path.resolve(primary)
-        roots = roots.filter((root) => path.resolve(root) !== primaryKey)
-        if (roots.length === 0) return 'missing'
+      if (id === 'claude' && background?.coversPrimary && (await background.coversPrimary())) return 'missing'
+      try {
+        const s = await fs.stat(sourcePath(homeDir, id, toolEnv))
+        if (!s.isDirectory()) throw Error('SOURCE_NOT_DIRECTORY')
+        return 'present'
+      } catch (e) {
+        if (e.code === 'ENOENT') return 'missing'
+        throw e
       }
-      return directoryStatus(roots)
     })
   const scan = (id, start, end, options = {}) => {
     if (id === 'codepal') {
@@ -299,10 +279,16 @@ function createSharedUsageStatistics(options = {}) {
     })
   const logEarliest =
     sourceEarliestFn ||
-    ((id) =>
-      id === 'claude'
-        ? findEarliestClaudeDate(claudeProjectsDirs(rootOptions))
-        : findEarliestCodexDate(codexSessionsDir(rootOptions)))
+    (async (id) => {
+      if (id === 'claude') {
+        const [mainDate, crewdeckDate] = await Promise.all([
+          findEarliestClaudeDate(sourcePath(homeDir, 'claude', toolEnv)).catch(() => null),
+          findEarliestClaudeDate(crewdeckClaudeProjectsDir(rootOptions)).catch(() => null),
+        ])
+        return [mainDate, crewdeckDate].filter(Boolean).sort()[0] || null
+      }
+      return findEarliestCodexDate(sourcePath(homeDir, 'codex', toolEnv))
+    })
   const earliestMemo = new Map()
   // 单来源最早有用量的日期 = min(日志目录最早日, 逐日缓存里该来源最早有 token 的日)；日志被清理后缓存仍能保住历史
   // Claude 的日志探测要逐文件读首行，按小时缓存
@@ -319,11 +305,12 @@ function createSharedUsageStatistics(options = {}) {
       /* Unreadable logs only lose the log-side hint. */
     }
     let fromCache = null
+    const cacheSourceIds = id === 'claude' ? ['claude', 'crewdeck-claude'] : [id]
     for (const key of (await storage.list()).sort()) {
       // 日志侧已知最早日时，更晚的缓存日不可能让 min(日志, 缓存) 更早，跳过省掉整段缓存扫描
       if (fromLogs && key >= fromLogs) break
       const e = await readCachedDay(key)
-      if (e?.sources?.[id]?.records?.some((r) => FIELDS.some((f) => r[f] > 0))) {
+      if (cacheSourceIds.some((sourceId) => e?.sources?.[sourceId]?.records?.some((r) => FIELDS.some((f) => r[f] > 0)))) {
         fromCache = key
         break
       }
@@ -354,142 +341,6 @@ function createSharedUsageStatistics(options = {}) {
     tail = result.catch(() => {})
     return result
   }
-  const recordIdentity = (record) => [
-    record?.timestamp,
-    record?.model,
-    record?.project,
-    record?.provider || '',
-    record?.input || 0,
-    record?.output || 0,
-    record?.cacheRead || 0,
-    record?.cacheCreate || 0,
-  ].join('|')
-  function dedupeUsageRecords(records) {
-    const seen = new Set()
-    const result = []
-    for (const record of records || []) {
-      const key = recordIdentity(record)
-      if (seen.has(key)) continue
-      seen.add(key)
-      result.push(record)
-    }
-    return result
-  }
-  // 根目录升级补算：旧缓存可能包含已清理的旧日志；新目录扫描结果若已经覆盖旧记录就整体替换，
-  // 否则把新记录叠加到旧分区上（同一旧记录不会被重复计入）。
-  function mergeRootRecords(oldRecords, newRecords) {
-    const previous = dedupeUsageRecords(oldRecords)
-    const incoming = dedupeUsageRecords(newRecords)
-    if (previous.length > 0 && incoming.length > 0) {
-      const incomingKeys = new Set(incoming.map(recordIdentity))
-      if (previous.every((record) => incomingKeys.has(recordIdentity(record)))) return incoming
-    }
-    return dedupeUsageRecords([...previous, ...incoming])
-  }
-  async function existingRealDirectories(dirs) {
-    const existing = []
-    for (const dir of dirs) {
-      try {
-        const info = await fs.stat(dir)
-        if (info.isDirectory()) existing.push(dir)
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error
-      }
-    }
-    return existing
-  }
-  async function earliestNewRootsDate(id) {
-    const roots = newRootDirsForSource(id)
-    if (roots.length === 0) return null
-    const existing = await existingRealDirectories(roots).catch(() => [])
-    if (existing.length === 0) return null
-    let value = null
-    try {
-      value = id === 'claude'
-        ? await findEarliestClaudeDate(existing)
-        : await findEarliestDshDate(existing)
-    } catch {
-      value = null
-    }
-    if (validDay(value)) return value
-    // 探测不到用量时间戳（空文件/只有配置行）时退回文件 mtime 日期，保证不因单文件格式漏补
-    let earliestMs = null
-    try {
-      if (id === 'claude') {
-        for (const root of existing) {
-          const { candidates } = await enumerateLogCandidates(root, new Date(0), {})
-          for (const candidate of candidates) {
-            const ms = candidate.mtime?.getTime?.()
-            if (Number.isFinite(ms) && (earliestMs === null || ms < earliestMs)) earliestMs = ms
-          }
-        }
-      } else {
-        for (const root of existing) {
-          const listed = await listDshSessionLogs(root, new Date(0), undefined, {})
-          for (const item of listed || []) {
-            const ms = item.mtime?.getTime?.()
-            if (Number.isFinite(ms) && (earliestMs === null || ms < earliestMs)) earliestMs = ms
-          }
-        }
-      }
-    } catch {
-      earliestMs = null
-    }
-    return earliestMs === null ? null : dayKey(new Date(earliestMs))
-  }
-  function prepareRootsMigration() {
-    if (rootsVersion >= ROOTS_VERSION || rootsPrepared) return Promise.resolve()
-    if (rootsPreparedPromise) return rootsPreparedPromise
-    rootsPreparedPromise = (async () => {
-      const [claudeDate, dshDate] = await Promise.all([
-        earliestNewRootsDate('claude'),
-        earliestNewRootsDate('dsh'),
-      ])
-      const start = [claudeDate, dshDate].filter(validDay).sort()[0] || null
-      if (!start) {
-        rootsVersion = ROOTS_VERSION
-        rootsPending.clear()
-        rootsPrepared = true
-        metadataDirty = true
-        return
-      }
-      if (!earliestDate || start < earliestDate) earliestDate = start
-      const today = dayKey(nowFn())
-      const stored = (await storage.list()).filter(validDay)
-      rootsPending = new Set(stored.filter((key) => key >= start && key <= today))
-      if (rootsPending.size === 0) rootsVersion = ROOTS_VERSION
-      rootsPrepared = true
-      metadataDirty = true
-    })().finally(() => {
-      rootsPreparedPromise = null
-    })
-    return rootsPreparedPromise
-  }
-  async function newRootsHaveFilesForDay(id, key, start, end) {
-    const roots = newRootDirsForSource(id)
-    if (roots.length === 0) return false
-    if (id === 'claude') {
-      for (const root of roots) {
-        let exists = false
-        try {
-          const info = await fs.stat(root)
-          exists = info.isDirectory()
-        } catch (error) {
-          if (error?.code !== 'ENOENT') throw error
-        }
-        if (!exists) continue
-        const { candidates, failed } = await enumerateLogCandidates(root, start, {})
-        if (candidates.length > 0) return true
-        if (failed > 0) throw Error('LOG_ENUMERATION_FAILED')
-      }
-      return false
-    }
-    for (const root of roots) {
-      const listed = await listDshSessionLogs(root, start, end, { strictScan: true })
-      if (listed.length > 0) return true
-    }
-    return false
-  }
   function initialize() {
     if (!initialized)
       initialized = (async () => {
@@ -502,21 +353,7 @@ function createSharedUsageStatistics(options = {}) {
           discovered = m.discovered === true && (!background || m.backgroundVersion === 1) &&
             (!extraIds.length || m.sourcesVersion === SOURCES_VERSION)
           for (const key of m.openDays || []) if (validDay(key)) openDays.add(key)
-          rootsVersion = Number.isInteger(m.rootsVersion) ? m.rootsVersion : 0
-          if (rootsVersion < ROOTS_VERSION) {
-            rootsPrepared = false
-            if (Array.isArray(m.rootsPending)) {
-              for (const key of m.rootsPending) if (validDay(key)) rootsPending.add(key)
-              if (rootsPending.size > 0) rootsPrepared = true
-            }
-          } else {
-            rootsPrepared = true
-          }
-        } else {
-          rootsVersion = ROOTS_VERSION
-          rootsPrepared = true
         }
-        if (rootsVersion < ROOTS_VERSION && !rootsPrepared) await prepareRootsMigration()
         initializedReady = true
       })()
     return initialized
@@ -530,8 +367,6 @@ function createSharedUsageStatistics(options = {}) {
     earliestDate,
     discovered,
     openDays: [...openDays],
-    rootsVersion,
-    ...(rootsPending.size ? { rootsPending: [...rootsPending].sort() } : {}),
     ...(background ? { backgroundVersion: 1 } : {}),
     ...(extraIds.length ? { sourcesVersion: SOURCES_VERSION } : {}),
   })
@@ -665,12 +500,12 @@ function createSharedUsageStatistics(options = {}) {
   const dayFailed = (entry) => hasFailed(entry) && !hasUsableData(entry)
   const failedReasonOf = (id, src) => ({
     code: stableCode(src?.reason),
-    path: tildePath(sourceRootPath(id, { homeDir, env: toolEnv }), homeDir),
+    path: tildePath(sourceRootPath(id, rootOptions), homeDir),
   })
   const failedSourceEntries = (entry) =>
     sourceIds
       .filter((id) => entry.sources[id]?.status === 'failed')
-      .map((id) => ({ id, ...failedReasonOf(id, entry.sources[id]) }))
+      .map((id) => ({ id: displaySourceId(id), ...failedReasonOf(id, entry.sources[id]) }))
   const modelsOf = (records) => {
     const models = {}
     for (const [name, model] of aggregateByModel(records || [])) {
@@ -722,7 +557,24 @@ function createSharedUsageStatistics(options = {}) {
       if (src?.status !== 'ready') continue
       const models = modelsOf(recordsInCutoff(src.records))
       const total = Object.values(models).reduce((sum, model) => sum + model.total, 0)
-      if (total > 0) sources[id] = { total, models }
+      if (total <= 0) continue
+      const displayId = displaySourceId(id)
+      const existing = sources[displayId]
+      if (!existing) {
+        sources[displayId] = { total, models }
+        continue
+      }
+      existing.total += total
+      for (const [name, model] of Object.entries(models)) {
+        const current = existing.models[name]
+        if (!current) {
+          existing.models[name] = { ...model }
+          continue
+        }
+        for (const field of ['input', 'output', 'cacheRead', 'cacheCreate', 'total']) {
+          current[field] = (current[field] || 0) + (model[field] || 0)
+        }
+      }
     }
     if (entry.legacy?.summary?.total > 0) sources.legacy = { total: entry.legacy.summary.total }
     return {
@@ -753,11 +605,6 @@ function createSharedUsageStatistics(options = {}) {
         if (s && s.status !== 'failed' && s.complete === false) pending.add(id)
       }
     }
-    // 根目录版本升级：只把 dsh / claude 标成需要补扫（其它来源与旧分区原样保留）
-    if (old && rootsPending.has(key)) {
-      pending.add('dsh')
-      pending.add('claude')
-    }
     return pending
   }
   // 和 fillDay 开头「这一天不用动」共用的一套判断；force / retry 或没有合格缓存都要填。
@@ -781,88 +628,12 @@ function createSharedUsageStatistics(options = {}) {
     const end = new Date(Math.min(midnight(nextDay(key)).getTime(), cutoff.getTime()))
     if (end <= midnight(key)) return false
     const sources = { ...(old?.sources || {}) }
-    const rootsMigrationDay = rootsPending.has(key)
-    const rootsMigrationScan = rootsMigrationDay && !force && !retry
     let primaryChanged = false
     let abortedByDispose = false
-    const normalizeRecords = (raw) => raw
-      .filter(
-        (r) =>
-          new Date(r.timestamp).getTime() >= midnight(key).getTime() &&
-          new Date(r.timestamp).getTime() < end.getTime()
-      )
-      .map((r) => ({
-        timestamp: new Date(r.timestamp).toISOString(),
-        model: typeof r.model === 'string' ? r.model : 'unknown',
-        project: typeof r.project === 'string' ? r.project : '未知项目',
-        // 渠道依据（供应商）一路带进缓存，套餐归属要用（3.0.0 计划第 10 节第 5 条）
-        ...(typeof r.provider === 'string' && r.provider.trim() ? { provider: r.provider.trim().slice(0, 64) } : {}),
-        ...Object.fromEntries(
-          FIELDS.map((f) => [
-            f,
-            typeof r[f] === 'number' && Number.isFinite(r[f]) ? Math.max(0, Math.floor(r[f])) : 0,
-          ])
-        ),
-      }))
-    const recordMigrationFailure = (id, error) => {
-      if (error?.disposed === true) {
-        abortedByDispose = true
-        return
-      }
-      const reason = failureReason(error)
-      const previous = old?.sources[id]?.status === 'ready' ? old.sources[id] : old?.sources[id]?.lastSuccess
-      sources[id] = {
-        status: 'failed',
-        reason,
-        records: [],
-        cutoff: end.toISOString(),
-        complete: false,
-        ...(previous ? { lastSuccess: previous } : {}),
-      }
-    }
     for (const id of sourceIds) {
       if (old && !force && !retry && old.sources[id] && !pending.has(id)) continue
       if (retry && old?.sources[id] && old.sources[id].status !== 'failed') continue
       if (!supplementary.has(id)) primaryChanged = true
-      // 根目录版本升级：只补扫 dsh / claude；新目录没有这天文件就原样保留旧分区，避免把已清理日志清零
-      if (rootsMigrationScan && (id === 'dsh' || id === 'claude')) {
-        try {
-          const hasNewFiles = await newRootsHaveFilesForDay(id, key, midnight(key), end)
-          if (!hasNewFiles) continue
-          const exists = await status(id)
-          if (exists !== 'missing') scans++
-          const raw = exists === 'missing'
-            ? []
-            : await scan(id, midnight(key), end, {
-                windowContext: context,
-                strictScan: true,
-                windowKey,
-                windowStart,
-              })
-          if (!Array.isArray(raw)) throw Error('INVALID_SCAN_RESULT')
-          const incoming = normalizeRecords(raw)
-          const previous = old?.sources?.[id]
-          const previousReadyRecords = previous?.status === 'ready'
-            ? previous.records || []
-            : previous?.lastSuccess?.records || []
-          // 新目录有文件但这天窗口里没有用量记录：保持旧分区，不清零
-          if (incoming.length === 0 && hasTokenUsage(previousReadyRecords) && previous) {
-            sources[id] = previous
-            continue
-          }
-          const merged = mergeRootRecords(previousReadyRecords, incoming)
-          sources[id] = {
-            status: 'ready',
-            records: merged,
-            cutoff: end.toISOString(),
-            complete: end.getTime() === midnight(nextDay(key)).getTime(),
-          }
-        } catch (error) {
-          recordMigrationFailure(id, error)
-          if (abortedByDispose) break
-        }
-        continue
-      }
       try {
         const exists = await status(id)
         if (exists !== 'missing') scans++
@@ -876,7 +647,25 @@ function createSharedUsageStatistics(options = {}) {
                 windowStart,
               })
         if (!Array.isArray(raw)) throw Error('INVALID_SCAN_RESULT')
-        const records = normalizeRecords(raw)
+        const records = raw
+          .filter(
+            (r) =>
+              new Date(r.timestamp).getTime() >= midnight(key).getTime() &&
+              new Date(r.timestamp).getTime() < end.getTime()
+          )
+          .map((r) => ({
+            timestamp: new Date(r.timestamp).toISOString(),
+            model: typeof r.model === 'string' ? r.model : 'unknown',
+            project: typeof r.project === 'string' ? r.project : '未知项目',
+            // 渠道依据（供应商）一路带进缓存，套餐归属要用（3.0.0 计划第 10 节第 5 条）
+            ...(typeof r.provider === 'string' && r.provider.trim() ? { provider: r.provider.trim().slice(0, 64) } : {}),
+            ...Object.fromEntries(
+              FIELDS.map((f) => [
+                f,
+                typeof r[f] === 'number' && Number.isFinite(r[f]) ? Math.max(0, Math.floor(r[f])) : 0,
+              ])
+            ),
+          }))
         sources[id] = {
           status: exists === 'missing' ? 'missing' : 'ready',
           records,
@@ -903,11 +692,6 @@ function createSharedUsageStatistics(options = {}) {
       }
     }
     if (abortedByDispose) return false
-    if (rootsMigrationDay && (force || !retry)) {
-      rootsPending.delete(key)
-      if (rootsPending.size === 0 && rootsVersion < ROOTS_VERSION) rootsVersion = ROOTS_VERSION
-      metadataDirty = true
-    }
     const entry = {
       schemaVersion: SCHEMA,
       semantics: SEMANTICS,
@@ -972,11 +756,8 @@ function createSharedUsageStatistics(options = {}) {
     if (changed) {
       revision++
       if (!dataCutoff) dataCutoff = cutoff.toISOString()
-    }
-    if (changed || metadataDirty) {
       await storage.write('metadata', metadata())
-      metadataDirty = false
-      if (changed && options.publish !== false) emit(listeners, { revision, cutoff: dataCutoff, today: dayKey(nowFn()) })
+      if (options.publish !== false) emit(listeners, { revision, cutoff: dataCutoff, today: dayKey(nowFn()) })
     }
     return keys
   }
@@ -1083,17 +864,23 @@ function createSharedUsageStatistics(options = {}) {
     const records = []
     for (const key of keys) demand.set(key, nowFn().getTime())
     const recordLimit = Math.min(publishedCutoff.getTime(), midnight(cycle.end).getTime())
+    // Claude 卡要同时算上 Crewdeck 模型接入的补充来源
+    const planSourceIds = id === 'claude' ? ['claude', 'crewdeck-claude'] : [id]
     let missingSource = true,
       pending = false
     for (const key of keys) {
-      const e = snap.days.get(key),
-        s = e.sources[id]
+      const e = snap.days.get(key)
       if (e.legacy) throw Error('SOURCE_UNVERIFIABLE')
-      if (s.status === 'failed') throw Error('SOURCE_FAILED')
-      if (s.status !== 'missing') missingSource = false
-      if (key < dayKey(nowFn()) && !s.complete) pending = true
-      for (const r of s.records) {
-        if (Date.parse(r.timestamp) < recordLimit) records.push({ ...r, source: id })
+      for (const planSourceId of planSourceIds) {
+        const s = e.sources[planSourceId]
+        if (!s) continue
+        if (s.status === 'failed') throw Error('SOURCE_FAILED')
+        if (s.status !== 'missing') missingSource = false
+        if (key < dayKey(nowFn()) && !s.complete) pending = true
+        if (s.status !== 'ready') continue
+        for (const r of s.records) {
+          if (Date.parse(r.timestamp) < recordLimit) records.push({ ...r, source: id })
+        }
       }
     }
     return {
@@ -1160,14 +947,15 @@ function createSharedUsageStatistics(options = {}) {
       for (const id of sourceIds) {
         const src = e.sources[id]
         if (!src) continue
+        const displayId = displaySourceId(id)
         if (src.status === 'failed') {
-          failed.add(id)
-          if (!failedReasons[id]) failedReasons[id] = failedReasonOf(id, src)
+          failed.add(displayId)
+          if (!failedReasons[displayId]) failedReasons[displayId] = failedReasonOf(id, src)
         }
-        if (src.status !== 'missing') present.add(id)
+        if (src.status !== 'missing') present.add(displayId)
         if (key < today && !src.complete && src.status !== 'failed') pending = true
         if (src.status !== 'ready') continue
-        for (const r of src.records) if (Date.parse(r.timestamp) < limit) records.push({ ...r, source: id })
+        for (const r of src.records) if (Date.parse(r.timestamp) < limit) records.push({ ...r, source: displayId })
       }
     }
     return {
@@ -1301,8 +1089,7 @@ function createSharedUsageStatistics(options = {}) {
       const cutoff = nowFn(),
         today = dayKey(cutoff),
         open = [...openDays].filter((key) => key < today),
-        failedClosed = [],
-        rootsClosed = [...rootsPending].filter((key) => key < today).sort()
+        failedClosed = []
       for (const [key, touched] of demand) {
         if (cutoff.getTime() - touched > 600000) {
           demand.delete(key)
@@ -1313,11 +1100,6 @@ function createSharedUsageStatistics(options = {}) {
           failedClosed.push(key)
       }
       for (const key of open.sort()) await fillRange(key, nextDay(key), { cutoff, force: true, publish: false })
-      // 根目录版本升级：只补扫 dsh/claude 两源，旧分区其它来源与已清理日志保持原值
-      for (const key of rootsClosed) {
-        if (open.includes(key)) continue
-        await fillRange(key, nextDay(key), { cutoff, publish: false })
-      }
       // 已封账的日子只重试失败的来源：整天重扫会把日志已清理的旧来源清零（3.0.0 计划第 10 节第 2 条）
       for (const key of failedClosed.sort()) await fillRange(key, nextDay(key), { cutoff, retry: true, publish: false })
       await fillRange(today, nextDay(today), { cutoff, force: true, publish: false })
@@ -1419,7 +1201,6 @@ module.exports = {
   SCHEMA,
   SEMANTICS,
   SOURCES,
-  ROOTS_VERSION,
   dayKey,
   nextDay,
 }

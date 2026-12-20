@@ -40,23 +40,15 @@ function codexSessionsDir(options = {}) {
   return path.join(codexHome(options), 'sessions')
 }
 
-/** @param {string} value @returns {string} 用于去重比较的绝对路径（不访问磁盘） */
-function pathKey(value) {
-  return path.resolve(value)
+/** @param {{homeDir?: string, env?: object}} [options] @returns {string} 默认 ~/.dsh/sessions */
+function dshDefaultSessionsDir(options = {}) {
+  return path.join(options.homeDir || os.homedir(), '.dsh', 'sessions')
 }
 
-/** @param {string[]} dirs @returns {string[]} 保序去重 */
-function dedupeDirs(dirs) {
-  const seen = new Set()
-  const result = []
-  for (const dir of dirs) {
-    if (!dir) continue
-    const key = pathKey(dir)
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(dir)
-  }
-  return result
+/** @param {{homeDir?: string, env?: object}} [options] @returns {string|null} $DSH_HOME/sessions（仅绝对路径变量） */
+function dshHomeSessionsDir(options = {}) {
+  const dshHome = absoluteVar(effectiveEnv(options), 'DSH_HOME')
+  return dshHome ? path.join(dshHome, 'sessions') : null
 }
 
 /** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {boolean} 是否 Windows */
@@ -68,11 +60,11 @@ function isWindows(options = {}) {
 function crewdeckHome(options = {}) {
   const home = options.homeDir || os.homedir()
   if (isWindows(options)) {
-    const appData = effectiveEnv(options)?.APPDATA
-    const base = typeof appData === 'string' && appData.trim()
-      ? appData.trim()
+    const rawAppData = effectiveEnv(options)?.APPDATA
+    const appData = typeof rawAppData === 'string' && rawAppData.trim() && path.isAbsolute(rawAppData.trim())
+      ? rawAppData.trim()
       : path.join(home, 'AppData', 'Roaming')
-    return path.join(base, 'Crewdeck')
+    return path.join(appData, 'Crewdeck')
   }
   return path.join(home, 'Library', 'Application Support', 'Crewdeck')
 }
@@ -87,60 +79,22 @@ function crewdeckClaudeProjectsDir(options = {}) {
   return path.join(crewdeckHome(options), '模型接入', 'claude-home', 'projects')
 }
 
-/** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {string|null} DSH_HOME 对应的 sessions 目录 */
-function dshHomeSessionsDir(options = {}) {
-  const dshHome = absoluteVar(effectiveEnv(options), 'DSH_HOME')
-  return dshHome ? path.join(dshHome, 'sessions') : null
-}
-
-/** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {string} 默认 ~/.dsh/sessions */
-function dshDefaultSessionsDir(options = {}) {
-  return path.join(options.homeDir || os.homedir(), '.dsh', 'sessions')
-}
-
-/** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {string[]} dsh 会话根目录组（去重） */
-function dshSessionsDirs(options = {}) {
-  return dedupeDirs([
-    dshHomeSessionsDir(options),
-    dshDefaultSessionsDir(options),
-    crewdeckDshSessionsDir(options),
-  ])
-}
-
-/** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {string[]} 3.0.2 新纳入的 dsh 根目录 */
-function dshNewRootsDirs(options = {}) {
-  const legacyKey = pathKey(dshDefaultSessionsDir(options))
-  return dshSessionsDirs(options).filter((dir) => pathKey(dir) !== legacyKey)
-}
-
-/** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {string[]} Claude 项目日志根目录组（去重） */
-function claudeProjectsDirs(options = {}) {
-  return dedupeDirs([
-    claudeProjectsDir(options),
-    crewdeckClaudeProjectsDir(options),
-  ])
-}
-
-/** @param {{homeDir?: string, env?: object, platform?: string}} options @returns {string[]} 3.0.2 新纳入的 Claude 根目录 */
-function claudeNewRootsDirs(options = {}) {
-  const primaryKey = pathKey(claudeProjectsDir(options))
-  return claudeProjectsDirs(options).filter((dir) => pathKey(dir) !== primaryKey)
+/** @param {string} value @param {{platform?: string}} [options] @returns {string} 路径比较键（Windows 大小写不敏感） */
+function pathKey(value, options = {}) {
+  const resolved = path.resolve(String(value || ''))
+  return isWindows(options) ? resolved.toLowerCase() : resolved
 }
 
 module.exports = {
   effectiveEnv,
   claudeConfigDir,
   claudeProjectsDir,
-  claudeProjectsDirs,
-  claudeNewRootsDirs,
   codexHome,
   codexSessionsDir,
+  dshDefaultSessionsDir,
+  dshHomeSessionsDir,
   crewdeckHome,
   crewdeckDshSessionsDir,
   crewdeckClaudeProjectsDir,
-  dshHomeSessionsDir,
-  dshDefaultSessionsDir,
-  dshSessionsDirs,
-  dshNewRootsDirs,
-  dedupeDirs,
+  pathKey,
 }

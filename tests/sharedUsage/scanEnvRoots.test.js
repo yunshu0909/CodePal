@@ -47,3 +47,44 @@ describe('扫描子进程路径变量白名单', () => {
     expect(JSON.stringify(forkEnv)).not.toContain('canary-value-not-real')
   })
 })
+import fs from 'node:fs'
+import path from 'node:path'
+import { tempDir } from '../helpers/tempDir.js'
+
+it('Windows 自定义 APPDATA：扫描子进程从自身环境兜底 APPDATA 并读到 Crewdeck Claude 目录', async () => {
+  const home = tempDir('worker-win-home-')
+  const appData = tempDir('worker-win-appdata-')
+  const projects = path.join(appData, 'Crewdeck', '模型接入', 'claude-home', 'projects', '-Users-u-proj')
+  fs.mkdirSync(projects, { recursive: true })
+  fs.writeFileSync(
+    path.join(projects, 'session.jsonl'),
+    JSON.stringify({
+      timestamp: '2026-12-17T02:00:00.000Z',
+      cwd: '/Users/u/proj-a',
+      message: { id: 'msg-win', model: 'claude-opus-5', usage: { input_tokens: 77, output_tokens: 0 } },
+    }) + '\n'
+  )
+  const previous = process.env.APPDATA
+  process.env.APPDATA = appData
+  try {
+    const { createUsageScanRequestHandler } = require('../../electron/services/usageScanWorker')
+    const handler = createUsageScanRequestHandler()
+    const response = await handler({
+      id: 1,
+      source: 'crewdeck-claude',
+      start: '2026-12-17T00:00:00.000+08:00',
+      end: '2026-12-18T00:00:00.000+08:00',
+      homeDir: home,
+      env: {},
+      platform: 'win32',
+      strictScan: true,
+      windowKey: 'win-1',
+      windowStart: '2026-12-17T00:00:00.000+08:00',
+    })
+    expect(response.ok).toBe(true)
+    expect(response.records.reduce((total, record) => total + record.input, 0)).toBe(77)
+  } finally {
+    if (previous === undefined) delete process.env.APPDATA
+    else process.env.APPDATA = previous
+  }
+})

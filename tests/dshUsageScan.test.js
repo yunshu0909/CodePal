@@ -46,14 +46,11 @@ describe('TC-07 DSH 扫描层', () => {
     const collectRecordsFn = vi.fn(() => records)
     const deps = baseDeps({
       listDshSessionLogsFn: vi.fn(async (basePath, start, end) => {
-        // 根目录组里当前存在的是 ~/.dsh/sessions（Crewdeck 默认根目录由 pathExistsFn 一并返回）
-        if (basePath === '/home/u/.dsh/sessions') {
-          expect(start).toBe(WINDOW_START)
-          // 上界必须传下去：累计至今逐日重算时靠它避免每天都读全部日志
-          expect(end).toBe(WINDOW_END)
-          return listed
-        }
-        return []
+        expect(basePath).toBe('/home/u/.dsh/sessions')
+        expect(start).toBe(WINDOW_START)
+        // 上界必须传下去：累计至今逐日重算时靠它避免每天都读全部日志
+        expect(end).toBe(WINDOW_END)
+        return listed
       }),
       collectRecordsFn,
     })

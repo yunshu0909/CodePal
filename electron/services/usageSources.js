@@ -9,14 +9,22 @@ const { agyStatus, scanAgyLogs, findEarliestAgyDate } = require('./usageLogScan/
 const { zcodeStatus, scanZcodeLogs, findEarliestZcodeDate } = require('./usageLogScan/zcode')
 const { kimiStatus, scanKimiLogs, findEarliestKimiDate } = require('./usageLogScan/kimi')
 const { minimaxStatus, scanMinimaxLogs, findEarliestMinimaxDate } = require('./usageLogScan/minimax')
+const {
+  crewdeckDshStatus,
+  scanCrewdeckDshLogs,
+  findEarliestCrewdeckDshDate,
+  crewdeckClaudeStatus,
+  scanCrewdeckClaudeLogs,
+  findEarliestCrewdeckClaudeDate,
+} = require('./usageLogScan/crewdeck')
 const { effectiveEnv } = require('../platform/toolPaths')
 
 /** 新来源 id，顺序即界面上的默认顺序 */
-const EXTRA_SOURCE_IDS = ['agy', 'zcode', 'kimi', 'minimax']
+const EXTRA_SOURCE_IDS = ['agy', 'zcode', 'kimi', 'minimax', 'crewdeck-dsh', 'crewdeck-claude']
 
-/** @param {{homeDir?: string, env?: object}} [options] @returns {Record<string, {status: Function, scan: Function, earliest: Function}>} */
-function createExtraSourceAdapters({ homeDir = os.homedir(), env } = {}) {
-  const deps = { homeDir, env: effectiveEnv({ homeDir, env }) }
+/** @param {{homeDir?: string, env?: object, platform?: string}} [options] @returns {Record<string, {status: Function, scan: Function, earliest: Function}>} */
+function createExtraSourceAdapters({ homeDir = os.homedir(), env, platform } = {}) {
+  const deps = { homeDir, env: effectiveEnv({ homeDir, env }), platform }
   const make = (status, scan, earliest) => ({
     status: () => status(deps),
     scan: (start, end, options = {}) => scan(start, end, { ...deps, strictScan: options.strictScan === true }),
@@ -27,6 +35,23 @@ function createExtraSourceAdapters({ homeDir = os.homedir(), env } = {}) {
     zcode: make(zcodeStatus, scanZcodeLogs, findEarliestZcodeDate),
     kimi: make(kimiStatus, scanKimiLogs, findEarliestKimiDate),
     minimax: make(minimaxStatus, scanMinimaxLogs, findEarliestMinimaxDate),
+    'crewdeck-dsh': {
+      status: () => crewdeckDshStatus(deps),
+      scan: (start, end, options = {}) => scanCrewdeckDshLogs(start, end, {
+        ...deps,
+        strictScan: options.strictScan === true,
+      }),
+      earliest: () => findEarliestCrewdeckDshDate({ ...deps, strictScan: true }),
+    },
+    'crewdeck-claude': {
+      status: () => crewdeckClaudeStatus(deps),
+      scan: (start, end, options = {}) => scanCrewdeckClaudeLogs(start, end, {
+        ...deps,
+        strictScan: options.strictScan === true,
+        ...(options.windowContext ? { windowContext: options.windowContext } : {}),
+      }),
+      earliest: () => findEarliestCrewdeckClaudeDate({ ...deps, strictScan: true }),
+    },
   }
 }
 
