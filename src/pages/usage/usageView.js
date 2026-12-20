@@ -285,9 +285,7 @@ export function toolMixRows(summary) {
     total: row.total,
     missing: row.missing,
     styleColor: row.color,
-    costText: row.hasCost
-      ? `约 ${formatUsd(row.cost)}${row.missing ? ' · 缺价' : ''}`
-      : '—',
+    costText: row.missing && row.hasCost ? '缺价' : row.hasCost ? `约 ${formatUsd(row.cost)}` : '—',
   }))
 }
 
