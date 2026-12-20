@@ -34,7 +34,7 @@ const OFFICIAL_CNY = {
 const round6 = (value) => Math.round(value * 1e6) / 1e6
 
 /** 钉住汇率本身：否则"自除自证"会放过任何汇率改动（渲染费用会整体偏移却测试全绿） */
-const EXPECTED_EXCHANGE_RATE = 6.7253
+const EXPECTED_EXCHANGE_RATE = 6.706 // 2026-12-18 中间价（价格维护员 12-20 更新）
 
 describe('TC-11 DSH 模型定价条目', () => {
   it('汇率被钉住（费用换算的前提）', () => {
