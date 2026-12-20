@@ -11,7 +11,7 @@ import Button from '../components/Button/Button'
 import { notifyToast } from '../components/Toast'
 import PlanCard from './plan/components/PlanCard'
 import UnassignedList from './plan/components/UnassignedList'
-import AddSubscriptionPopover, { matchTemplateForRow } from './plan/components/AddSubscriptionPopover'
+import AddSubscriptionPopover, { matchTemplateForRow, useAddSubscriptionForm } from './plan/components/AddSubscriptionPopover'
 import usePlanData from './plan/usePlanData'
 import useUnassignedUsage from './plan/useUnassignedUsage'
 import usePlanMonthUsage from './plan/usePlanMonthUsage'
@@ -74,7 +74,6 @@ export default function PlanManagementPage() {
   const [revision, setRevision] = useState(0)
   const [statsRevision, setStatsRevision] = useState(0)
   const [priceRevision, setPriceRevision] = useState(0)
-  const [addState, setAddState] = useState(null)
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
 
@@ -248,34 +247,39 @@ export default function PlanManagementPage() {
     changed(finalCatalog)
     const template = (catalogRef.current?.templates || []).find((item) => item.id === templateId)
     notifyToast({ message: `已添加 ${added?.name || template?.name || templateId}`, type: 'success' })
-    setAddState(null)
     return { success: true }
   }, [changed])
 
-  const openAddForRow = useCallback((row) => {
-    const templates = catalogRef.current?.templates || []
-    const matched = matchTemplateForRow(templates, row)
-    setAddState({ templateId: matched?.id || null })
-  }, [])
-
   const plans = catalog?.plans || []
   const templates = catalog?.templates || []
-  const addPopover = addState && (
+  // 弹层状态放在页面层：空态 ↔ 有卡切换时按钮里的弹层会重挂，选中/输入/错误/已建卡 id 都不丢
+  const addForm = useAddSubscriptionForm({ templates, plans, rows: looseRows, onAdd: handleAdd })
+  const openAddForRow = useCallback((row) => {
+    const templateList = catalogRef.current?.templates || []
+    const matched = matchTemplateForRow(templateList, row)
+    addForm.openAdd(matched?.id || null)
+  }, [addForm])
+
+  const addPopover = addForm.open && (
     <span className="plan-add-anchor">
       <AddSubscriptionPopover
+        form={addForm}
         templates={templates}
-        plans={plans}
-        initialTemplateId={addState.templateId}
         rows={looseRows}
-        onAdd={handleAdd}
-        onClose={() => setAddState(null)}
       />
     </span>
   )
 
   const addButton = (
     <span className="plan-add-anchor">
-      <Button size="sm" disabled={!templates.length} onClick={() => setAddState((old) => (old ? null : { templateId: null }))}>
+      <Button
+        size="sm"
+        disabled={!templates.length}
+        onClick={() => {
+          if (addForm.open) addForm.close()
+          else addForm.openAdd()
+        }}
+      >
         添加订阅
       </Button>
       {addPopover}

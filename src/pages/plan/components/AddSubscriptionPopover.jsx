@@ -1,9 +1,10 @@
 /**
  * 添加订阅弹层（P-07 / P-08 / P-09 / P-10）：哪家、每月（币种 + 价格）、扣费日。
- * 提示会把本机检测到的对应来源用量算进来；添加成功由页面对新卡保存价格和扣费日。
+ * - 表单状态放在页面层的 useAddSubscriptionForm 里，空态 ↔ 有卡切换时弹层重挂也不丢选中/输入/错误/已建卡 id。
+ * - 提示会把本机检测到的对应来源用量算进来；添加成功由页面对新卡保存价格和扣费日。
  * @module pages/plan/components/AddSubscriptionPopover
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import usePopoverDismiss from '../../../hooks/usePopoverDismiss'
 import { channelLabel } from '../planPresentation'
@@ -56,74 +57,120 @@ export function addHintText(templates, rows, template) {
   return { text: `会把本机检测到的 ${labels} 算进来：本月 ${formatToken(tokens)}`, matched: true }
 }
 
-/** @param {object} props @returns {JSX.Element} */
-export default function AddSubscriptionPopover({ templates = [], plans = [], initialTemplateId, rows = [], onAdd, onClose }) {
-  const firstId = pickDefaultTemplateId({ templates, plans, rows, preselectedId: initialTemplateId })
-  const [templateId, setTemplateId] = useState(firstId)
-  const touchedTemplate = useRef(false)
-  const template = templates.find((t) => t.id === templateId) || templates[0] || null
-  const [currency, setCurrency] = useState(template?.currency || 'USD')
+/**
+ * 添加订阅表单状态（挂在页面层，弹层被卸载重建时状态不丢）。
+ * @param {{templates?: Array<object>, plans?: Array<object>, rows?: Array<object>, onAdd: Function}} input
+ * @returns {object}
+ */
+export function useAddSubscriptionForm({ templates = [], plans = [], rows = [], onAdd } = {}) {
+  const [open, setOpen] = useState(false)
+  const [preselectedId, setPreselectedId] = useState(null)
+  const [templateId, setTemplateId] = useState('')
+  const [currency, setCurrency] = useState('USD')
   const [draft, setDraft] = useState({ price: '', billingDay: '6' })
   const [submitted, setSubmitted] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const root = useRef(null)
-  const alive = useRef(true)
+  const touchedTemplate = useRef(false)
   const dirtyCurrency = useRef(false)
   const createdPlanIdRef = useRef(null)
-  const dismissed = usePopoverDismiss(root, onClose)
+  const alive = useRef(true)
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false }
   }, [])
-  // 切换哪家时，没动过币种就跟着模板默认币种走
+
+  const openAdd = useCallback((preselected = null) => {
+    const first = pickDefaultTemplateId({ templates, plans, rows, preselectedId: preselected })
+    const chosen = templates.find((t) => t.id === first) || templates[0] || null
+    touchedTemplate.current = false
+    dirtyCurrency.current = false
+    createdPlanIdRef.current = null
+    setPreselectedId(preselected && templates.some((t) => t.id === preselected) ? preselected : null)
+    setTemplateId(first)
+    setCurrency(chosen?.currency || 'USD')
+    setDraft({ price: '', billingDay: '6' })
+    setSubmitted(false)
+    setSaving(false)
+    setError('')
+    setOpen(true)
+  }, [templates, plans, rows])
+  const close = useCallback(() => setOpen(false), [])
+
   const chosen = templates.find((t) => t.id === templateId) || templates[0] || null
+  // 切换哪家时，没动过币种就跟着模板默认币种走
   useEffect(() => {
-    if (!dirtyCurrency.current && chosen?.currency) setCurrency(chosen.currency)
-  }, [chosen?.id, chosen?.currency])
+    if (open && !dirtyCurrency.current && chosen?.currency) setCurrency(chosen.currency)
+  }, [open, chosen?.id, chosen?.currency])
   // 顶部打开时没算进订阅的用量可能还在读：刚读回来、用户又没手动改过哪家，就换成默认该选的那家
   useEffect(() => {
-    if (initialTemplateId || touchedTemplate.current) return
-    const preferred = pickDefaultTemplateId({ templates, plans, rows, preselectedId: initialTemplateId })
+    if (!open || preselectedId || touchedTemplate.current || createdPlanIdRef.current) return
+    const preferred = pickDefaultTemplateId({ templates, plans, rows, preselectedId })
     if (preferred) setTemplateId((old) => (old === preferred ? old : preferred))
-  }, [templates, plans, rows, initialTemplateId])
+  }, [open, preselectedId, templates, plans, rows])
 
   const price = draft.price.trim() === '' ? NaN : Number(draft.price)
   const billingDay = draft.billingDay.trim() === '' ? NaN : Number(draft.billingDay)
   const priceInvalid = !Number.isFinite(price) || price <= 0
   const dayInvalid = !Number.isInteger(billingDay) || billingDay < 1 || billingDay > 31
 
-  async function submit() {
-    if (saving || dismissed.current || !template) return
+  const selectTemplate = useCallback((value) => {
+    touchedTemplate.current = true
+    setTemplateId(value)
+  }, [])
+  const changeCurrency = useCallback((value) => {
+    dirtyCurrency.current = true
+    setCurrency(value)
+  }, [])
+  const setPrice = useCallback((value) => setDraft((old) => ({ ...old, price: value })), [])
+  const setBillingDay = useCallback((value) => setDraft((old) => ({ ...old, billingDay: value })), [])
+
+  const submit = useCallback(async () => {
+    if (saving || !open || !chosen) return null
     setSubmitted(true)
-    if (priceInvalid || dayInvalid) return
+    if (priceInvalid || dayInvalid) return null
     touchedTemplate.current = true
     setSaving(true)
     setError('')
     let result = null
     try {
       result = await onAdd({
-        templateId: template.id,
+        templateId: chosen.id,
         currency,
-        currencyChanged: dirtyCurrency.current && currency !== template.currency,
+        currencyChanged: dirtyCurrency.current && currency !== chosen.currency,
         price,
         billingDay,
         createdPlanId: createdPlanIdRef.current,
       })
     } catch {}
-    if (!alive.current) return
+    if (!alive.current) return result
     if (result?.success === false) {
       if (result.createdPlanId) createdPlanIdRef.current = result.createdPlanId
       setSaving(false)
       setError(result.message || FAIL_TEXT)
-      return
+      return result
     }
-    if (dismissed.current) return
-    dismissed.current = true
-    onClose()
-  }
+    setSaving(false)
+    setOpen(false)
+    return result
+  }, [saving, open, chosen, priceInvalid, dayInvalid, onAdd, currency, price, billingDay])
 
-  const hint = chosen ? addHintText(templates, rows, chosen) : { text: '本机还没检测到这家的用量', matched: false }
+  return {
+    open, openAdd, close,
+    templateId, template: chosen, currency,
+    priceText: draft.price, billingDayText: draft.billingDay,
+    submitted, saving, error, priceInvalid, dayInvalid,
+    locked: Boolean(createdPlanIdRef.current),
+    selectTemplate, changeCurrency, setPrice, setBillingDay, submit,
+  }
+}
+
+/** @param {{form: object, templates?: Array<object>, rows?: Array<object>}} props @returns {JSX.Element} */
+export default function AddSubscriptionPopover({ form, templates = [], rows = [] }) {
+  const root = useRef(null)
+  usePopoverDismiss(root, form.close)
+  const template = form.template
+  const hint = template ? addHintText(templates, rows, template) : { text: '本机还没检测到这家的用量', matched: false }
   return (
     <div
       className="plan-pop np-pop plan-pop--arrow plan-add-pop"
@@ -134,7 +181,7 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
           e.preventDefault()
-          void submit()
+          void form.submit()
         }
       }}
     >
@@ -144,12 +191,9 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
         <div className="np-in plan-in plan-in--select">
           <select
             aria-label="哪家"
-            value={templateId}
-            disabled={saving || Boolean(createdPlanIdRef.current)}
-            onChange={(e) => {
-              touchedTemplate.current = true
-              setTemplateId(e.target.value)
-            }}
+            value={form.templateId}
+            disabled={form.saving || form.locked}
+            onChange={(e) => form.selectTemplate(e.target.value)}
           >
             {templates.map((t) => (
               <option key={t.id} value={t.id}>{t.name}</option>
@@ -163,58 +207,49 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
           <div className="np-in plan-in plan-in--select plan-currency-select">
             <select
               aria-label="币种"
-              value={currency}
-              disabled={saving || Boolean(createdPlanIdRef.current)}
-              onChange={(e) => {
-                dirtyCurrency.current = true
-                setCurrency(e.target.value)
-              }}
+              value={form.currency}
+              disabled={form.saving || form.locked}
+              onChange={(e) => form.changeCurrency(e.target.value)}
             >
               <option value="USD">$</option>
               <option value="CNY">¥</option>
             </select>
           </div>
-          <div className={`np-in plan-in plan-price-input ${saving ? 'plan-busy' : ''}`}>
+          <div className={`np-in plan-in plan-price-input ${form.saving ? 'plan-busy' : ''}`}>
             <input
               aria-label="订阅费"
               inputMode="decimal"
               placeholder="0"
-              value={draft.price}
-              disabled={saving}
-              aria-invalid={submitted && priceInvalid}
-              onChange={(e) => {
-                const next = e.target.value
-                setDraft((old) => ({ ...old, price: next }))
-              }}
+              value={form.priceText}
+              disabled={form.saving}
+              aria-invalid={form.submitted && form.priceInvalid}
+              onChange={(e) => form.setPrice(e.target.value)}
             />
           </div>
         </div>
       </div>
       <label className="plan-pop-row">
         <span>扣费日</span>
-        <div className={`np-in plan-in ${saving ? 'plan-busy' : ''}`}>
+        <div className={`np-in plan-in ${form.saving ? 'plan-busy' : ''}`}>
           <input
             aria-label="扣费日"
             inputMode="numeric"
             placeholder="1–31"
-            value={draft.billingDay}
-            disabled={saving}
-            aria-invalid={submitted && dayInvalid}
-            onChange={(e) => {
-              const next = e.target.value
-              setDraft((old) => ({ ...old, billingDay: next }))
-            }}
+            value={form.billingDayText}
+            disabled={form.saving}
+            aria-invalid={form.submitted && form.dayInvalid}
+            onChange={(e) => form.setBillingDay(e.target.value)}
           />
         </div>
       </label>
-      {submitted && priceInvalid && <div className="np-pop-hint bad plan-invalid-msg">订阅费要填大于 0 的数字</div>}
-      {submitted && dayInvalid && <div className="np-pop-hint bad plan-invalid-msg">扣费日填 1 到 31</div>}
-      {error && <div className="np-pop-hint bad plan-save-error">{error}</div>}
+      {form.submitted && form.priceInvalid && <div className="np-pop-hint bad plan-invalid-msg">订阅费要填大于 0 的数字</div>}
+      {form.submitted && form.dayInvalid && <div className="np-pop-hint bad plan-invalid-msg">扣费日填 1 到 31</div>}
+      {form.error && <div className="np-pop-hint bad plan-save-error">{form.error}</div>}
       <div className="np-pop-hint plan-add-hint">{hint.text}</div>
       <div className="plan-pop-ft">
-        <Button size="sm" disabled={saving} onClick={onClose}>取消</Button>
-        <Button variant="primary" size="sm" disabled={saving || !template} onClick={() => void submit()}>
-          {saving ? '添加中…' : '添加'}
+        <Button size="sm" disabled={form.saving} onClick={form.close}>取消</Button>
+        <Button variant="primary" size="sm" disabled={form.saving || !template} onClick={() => void form.submit()}>
+          {form.saving ? '添加中…' : '添加'}
         </Button>
       </div>
     </div>
