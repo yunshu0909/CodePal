@@ -37,8 +37,8 @@ function normalizeCatalog(data, old) {
   return { ...old, ...source, plans, templates }
 }
 
-/** @param {{catalog: object, revision: number, statsRevision: number, monthUsage: object|null, onChanged: Function}} props @returns {JSX.Element} */
-function PlanCards({ catalog, revision, statsRevision, monthUsage, onChanged }) {
+/** @param {{catalog: object, revision: number, statsRevision: number, priceRevision: number, monthUsage: object|null, monthLoading: boolean, onChanged: Function, onPriceSaved: Function}} props @returns {JSX.Element} */
+function PlanCards({ catalog, revision, statsRevision, priceRevision, monthUsage, monthLoading, onChanged, onPriceSaved }) {
   const { cards } = usePlanData(notifyToast, catalog.plans)
   const byId = useMemo(() => Object.fromEntries(catalog.plans.map((plan) => [plan.id, plan])), [catalog.plans])
   return (
@@ -55,7 +55,10 @@ function PlanCards({ catalog, revision, statsRevision, monthUsage, onChanged }) 
             catalogPlan={plan?.routes ? plan : null}
             revision={revision}
             statsRevision={statsRevision}
+            priceRevision={priceRevision}
             monthUsage={monthUsage}
+            monthLoading={monthLoading}
+            onPriceSaved={onPriceSaved}
             onSave={(settings, id) => card.onSave(settings, id)}
           />
         )
@@ -70,6 +73,7 @@ export default function PlanManagementPage() {
   const [catalog, setCatalog] = useState(() => (window.electronAPI?.listPlanCatalog ? null : FALLBACK))
   const [revision, setRevision] = useState(0)
   const [statsRevision, setStatsRevision] = useState(0)
+  const [priceRevision, setPriceRevision] = useState(0)
   const [addState, setAddState] = useState(null)
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
@@ -98,8 +102,9 @@ export default function PlanManagementPage() {
     }
   }, [catalog])
 
-  const unassigned = useUnassignedUsage(revision, statsRevision)
-  const monthUsage = usePlanMonthUsage(statsRevision)
+  const unassigned = useUnassignedUsage(revision, statsRevision, priceRevision)
+  const monthUsage = usePlanMonthUsage(statsRevision, priceRevision)
+  const handlePriceSaved = useCallback(() => setPriceRevision((v) => v + 1), [])
   const looseRows = useMemo(
     () => [...(unassigned.data?.unassigned || []), ...(unassigned.data?.ambiguous || [])],
     [unassigned.data],
@@ -168,48 +173,73 @@ export default function PlanManagementPage() {
     notifyToast({ message: payg ? '已标成按量付费' : '已改回没归属', type: 'success' })
   }, [applyCatalogResult])
 
-  const handleAdd = useCallback(async ({ templateId, currency, currencyChanged, price, billingDay }) => {
+  const handleAdd = useCallback(async ({ templateId, currency, currencyChanged, price, billingDay, createdPlanId }) => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null
-    if (typeof api?.addPlan !== 'function') {
-      notifyToast({ message: '保存失败', type: 'error' })
-      return { success: false, message: SAVE_FAIL_TEXT }
+    let added = null
+    let nextCatalog = null
+    if (createdPlanId) {
+      // 上一次 addPlan 已经建好卡、只是 savePlan 失败：这次只对这张卡重试保存，不再建新卡
+      added = (catalogRef.current?.plans || []).find((plan) => plan.id === createdPlanId) || null
+      if (!added) {
+        const template = (catalogRef.current?.templates || []).find((item) => item.id === templateId)
+        added = { id: createdPlanId, name: template?.name || templateId }
+      }
+    } else {
+      if (typeof api?.addPlan !== 'function') {
+        notifyToast({ message: '保存失败', type: 'error' })
+        return { success: false, message: SAVE_FAIL_TEXT }
+      }
+      let result = null
+      try {
+        result = await api.addPlan({ templateId, ...(currencyChanged ? { currency } : {}) })
+      } catch {}
+      if (!result?.success) {
+        notifyToast({ message: '保存失败', type: 'error' })
+        return { success: false, message: SAVE_FAIL_TEXT }
+      }
+      const previousIds = new Set((catalogRef.current?.plans || []).map((plan) => plan.id))
+      nextCatalog = normalizeCatalog(result.data, catalogRef.current)
+      added = nextCatalog.plans.find((plan) => !previousIds.has(plan.id)) || nextCatalog.plans.at(-1) || null
     }
-    let result = null
-    try {
-      result = await api.addPlan({ templateId, ...(currencyChanged ? { currency } : {}) })
-    } catch {}
-    if (!result?.success) {
-      notifyToast({ message: '保存失败', type: 'error' })
-      return { success: false, message: SAVE_FAIL_TEXT }
-    }
-    const previousIds = new Set((catalogRef.current?.plans || []).map((plan) => plan.id))
-    const nextCatalog = normalizeCatalog(result.data, catalogRef.current)
-    const added = nextCatalog.plans.find((plan) => !previousIds.has(plan.id)) || nextCatalog.plans.at(-1) || null
-    // 先把新卡的价格和扣费日存进账本，再让新卡挂上来读，避免读到还没设过的空账本
-    if (added && typeof api.savePlan === 'function') {
+    // 先把新卡（或归档加回来的卡）的价格和扣费日存进账本，再让新卡挂上来读；
+    // 先 readPlan 拿真实 version（归档的卡账本 version 可能 > 0）
+    if (added && typeof api?.savePlan === 'function') {
+      let read = null
+      try {
+        read = await api.readPlan({ planId: added.id })
+      } catch {}
+      if (!read?.success) {
+        if (nextCatalog) changed(nextCatalog)
+        notifyToast({ message: '保存失败', type: 'error' })
+        return { success: false, message: SAVE_FAIL_TEXT, createdPlanId: added.id }
+      }
+      const expectedVersion = Number.isInteger(read.data?.plan?.version) ? read.data.plan.version : 0
+      const autoRenew = read.data?.plan?.autoRenew === true
       let saved = null
       try {
         saved = await api.savePlan({
           planId: added.id,
           price,
           billingDay,
-          autoRenew: false,
+          autoRenew,
           operationId: makeOperationId(),
-          expectedVersion: 0,
+          expectedVersion,
         })
       } catch {}
       if (!saved?.success) {
-        changed(nextCatalog)
+        if (nextCatalog) changed(nextCatalog)
         notifyToast({ message: '保存失败', type: 'error' })
-        return { success: false, message: SAVE_FAIL_TEXT }
+        return { success: false, message: SAVE_FAIL_TEXT, createdPlanId: added.id }
       }
+    } else if (nextCatalog) {
+      changed(nextCatalog)
     }
-    let finalCatalog = nextCatalog
-    if (typeof api.listPlanCatalog === 'function') {
+    let finalCatalog = nextCatalog || catalogRef.current
+    if (typeof api?.listPlanCatalog === 'function') {
       try {
         const listed = await api.listPlanCatalog()
         if (listed?.success) {
-          const fromList = normalizeCatalog(listed.data, catalogRef.current || nextCatalog)
+          const fromList = normalizeCatalog(listed.data, catalogRef.current || finalCatalog)
           const hasAdded = !added || fromList.plans.some((plan) => plan.id === added.id)
           if (hasAdded) finalCatalog = fromList
         }
@@ -297,12 +327,15 @@ export default function PlanManagementPage() {
               {addButton}
             </div>
             <PlanCards
-              key={plans.map((plan) => `${plan.id}:${plan.name}:${plan.currency}:${JSON.stringify(plan.routes)}`).join('|')}
+              key={`${plans.map((plan) => `${plan.id}:${plan.name}:${plan.currency}:${JSON.stringify(plan.routes)}`).join('|')}|${revision}`}
               catalog={catalog}
               revision={revision}
               statsRevision={statsRevision}
-              monthUsage={monthUsage}
+              priceRevision={priceRevision}
+              monthUsage={monthUsage.data}
+              monthLoading={monthUsage.loading}
               onChanged={changed}
+              onPriceSaved={handlePriceSaved}
             />
             <UnassignedList
               data={unassigned.data}

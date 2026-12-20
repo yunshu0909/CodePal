@@ -35,14 +35,21 @@ export default function PlanCard({
   catalogPlan = null,
   revision = 0,
   statsRevision = 0,
+  priceRevision = 0,
   monthUsage = null,
+  monthLoading = false,
+  onPriceSaved = null,
 }) {
-  const history = usePlanHistory(planId, { version: plan?.version, revision, statsRevision })
+  const history = usePlanHistory(planId, { version: plan?.version, revision, statsRevision, priceRevision })
   const [selectedIndex, setSelectedIndex] = useState(-1)
   const [priceOpen, setPriceOpen] = useState(false)
   const [missingOpen, setMissingOpen] = useState(false)
   const closePrice = useCallback(() => setPriceOpen(false), [])
   const closeMissing = useCallback(() => setMissingOpen(false), [])
+  const handlePriceSaved = useCallback(() => {
+    if (onPriceSaved) onPriceSaved()
+    else void history.refetch?.()
+  }, [onPriceSaved, history])
 
   const planCycles = Array.isArray(plan?.cycles) ? plan.cycles : []
   const routes = Array.isArray(catalogPlan?.routes) ? catalogPlan.routes : []
@@ -52,8 +59,8 @@ export default function PlanCard({
   else cycles = fallbackCycles(plan, usage, currency)
 
   const period = noFeePeriod(plan, metadata, today)
-  const monthSummary = monthUsage && cycles !== null
-    ? summarizePlanUsage(monthUsage, { ...plan, routes }, period.start)
+  const monthSummary = monthUsage
+    ? summarizePlanUsage(monthUsage, { ...plan, routes }, period.start, today)
     : { tokens: 0, cost: 0 }
 
   const view = buildPlanView({
@@ -108,13 +115,22 @@ export default function PlanCard({
         {missingOpen && (
           <MissingPricePopover
             models={missingModels}
-            onSaved={() => void history.refetch?.()}
+            onSaved={handlePriceSaved}
             onClose={closeMissing}
           />
         )}
       </span>
     </div>
   )
+
+  const backNav = !view.isCurrent ? (
+    <>
+      <span className="plan-when">{view.rangeText}</span>
+      <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
+        回到本期
+      </Button>
+    </>
+  ) : null
 
   return (
     <section
@@ -156,7 +172,10 @@ export default function PlanCard({
           <div data-testid="plan-card-number-region">
             {view.selectedFail ? (
               <>
-                <span className="np-hero-num plan-hero na">—</span>
+                <div className="plan-hero-row">
+                  <span className="np-hero-num plan-hero na">—</span>
+                  {backNav}
+                </div>
                 <div className="np-errline plan-errline">
                   <span>{view.failLines[0]}</span>
                   <Button size="sm" onClick={() => void retry()}>重试</Button>
@@ -165,14 +184,31 @@ export default function PlanCard({
                   <div className="np-errline plan-errline" key={line}><span>{line}</span></div>
                 ))}
               </>
+            ) : view.pending ? (
+              <>
+                <div className="plan-hero-row">
+                  <span className="np-hero-num plan-hero na plan-pending-hero">统计中</span>
+                  {backNav}
+                </div>
+                <div className="np-sub plan-sub plan-pending-sub">这期还在统计，稍后自动更新</div>
+              </>
             ) : !view.hasFee ? (
               <>
                 <div className="np-hero-na plan-hero-na">还没填订阅费</div>
-                <div className="np-hero-hint plan-hero-hint">{view.noFeeHint}</div>
+                {monthLoading ? (
+                  <div className="np-hero-hint plan-hero-hint plan-month-loading" aria-label="本月用量统计中">
+                    <span className="np-sk np-sk--pulse plan-month-sk" style={{ width: 240 }} />
+                  </div>
+                ) : (
+                  <div className="np-hero-hint plan-hero-hint">{view.noFeeHint}</div>
+                )}
               </>
             ) : view.fullMissing ? (
               <>
-                <span className="np-hero-num plan-hero na">—</span>
+                <div className="plan-hero-row">
+                  <span className="np-hero-num plan-hero na">—</span>
+                  {backNav}
+                </div>
                 <div className="np-sub plan-sub plan-missing-sub">算不出这期的比例</div>
                 <div className="np-hero-hint plan-hero-hint">
                   这期用的 {missingModels.join('、')} 没有 API 价；补上以后显示值回几倍
@@ -185,14 +221,7 @@ export default function PlanCard({
                   <span className={`np-hero-num plan-hero${selected?.multiplier === null || selected?.multiplier === undefined ? ' na' : ''}${view.expired ? ' plan-dead' : ''}`}>
                     {`${view.heroPrefix}${view.multiplierText}`}
                   </span>
-                  {!view.isCurrent && (
-                    <>
-                      <span className="plan-when">{view.rangeText}</span>
-                      <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
-                        回到本期
-                      </Button>
-                    </>
-                  )}
+                  {backNav}
                 </div>
                 <div className="np-sub plan-sub">
                   {view.expired ? (
@@ -214,7 +243,7 @@ export default function PlanCard({
             )}
           </div>
 
-          {!view.selectedFail && !view.fullMissing && view.list.length > 1 && (
+          {view.list.length > 1 && (
             <div
               className="plan-pstrip"
               data-testid="plan-past-bars"
@@ -227,6 +256,7 @@ export default function PlanCard({
                 const on = index === view.selectedIndex
                 const under = typeof cycle.multiplier === 'number' && Number.isFinite(cycle.multiplier) && cycle.multiplier < 1
                 const label = cycleMonthLabel(cycle, index === view.list.length - 1)
+                const pvText = cycle.pending === true ? '…' : formatMultiplier(cycle.multiplier)
                 return (
                   <button
                     type="button"
@@ -235,11 +265,11 @@ export default function PlanCard({
                     data-testid="plan-past-bar"
                     data-cycle-id={cycle.id}
                     aria-pressed={on}
-                    aria-label={`${label} ${formatRange(cycle.start, cycle.end)} ${formatMultiplier(cycle.multiplier)}`}
+                    aria-label={`${label} ${formatRange(cycle.start, cycle.end)} ${pvText}`}
                     title={formatRange(cycle.start, cycle.end)}
                     onClick={() => setSelectedIndex(index)}
                   >
-                    <span className="plan-pv">{formatMultiplier(cycle.multiplier)}</span>
+                    <span className="plan-pv">{pvText}</span>
                     <span className="plan-pb"><i style={{ height }} /></span>
                     <span className="plan-pl">{label}</span>
                   </button>
@@ -248,7 +278,7 @@ export default function PlanCard({
             </div>
           )}
 
-          {view.expired && !view.selectedFail && !view.fullMissing && (
+          {view.expired && !view.selectedFail && !view.fullMissing && !view.pending && (
             <>
               <div className="plan-actions">
                 <Button variant="primary" size="sm" disabled={acting} onClick={() => onAction?.('renew')}>续了一期</Button>
@@ -259,7 +289,7 @@ export default function PlanCard({
               </div>
             </>
           )}
-          {view.paused && !view.selectedFail && !view.fullMissing && (
+          {view.paused && !view.selectedFail && !view.fullMissing && !view.pending && (
             <div className="plan-actions">
               <Button size="sm" disabled={acting} onClick={() => onAction?.('restart')}>重新开始，从今天起算</Button>
             </div>

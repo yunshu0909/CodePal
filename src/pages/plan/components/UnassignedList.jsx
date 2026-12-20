@@ -3,7 +3,7 @@
  * - 归到订阅 / 按量付费 / 改回没归属 / 添加订阅… 都交给页面处理并重取。
  * @module pages/plan/components/UnassignedList
  */
-import React, { useRef, useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import usePopoverDismiss from '../../../hooks/usePopoverDismiss'
 import { formatToken } from '../../usage/calendarUtils'
@@ -12,9 +12,42 @@ import { channelLabel, formatUsdAmount, isAmbiguousReason, reasonText } from '..
 /** @param {{plans: Array<object>, row: object, onPickPlan: Function, onPickPayg: Function, onOpenAdd: Function, onClose: Function}} props @returns {JSX.Element} */
 function AssignMenu({ plans, row, onPickPlan, onPickPayg, onOpenAdd, onClose }) {
   const root = useRef(null)
+  const [placement, setPlacement] = useState('down')
+  const [maxHeight, setMaxHeight] = useState(null)
   usePopoverDismiss(root, onClose)
+  useLayoutEffect(() => {
+    const el = root.current
+    const anchor = el?.parentElement
+    if (!el || !anchor) return undefined
+    const scroller = el.closest('.np-scroll')
+    const measure = () => {
+      const rect = anchor.getBoundingClientRect()
+      const menuHeight = el.scrollHeight || el.offsetHeight || 0
+      const bounds = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+      const below = bounds.bottom - rect.bottom - 6
+      const above = rect.top - bounds.top - 6
+      const nextPlacement = below >= menuHeight || below >= above ? 'down' : 'up'
+      setPlacement(nextPlacement)
+      const space = nextPlacement === 'down' ? below : above
+      setMaxHeight(menuHeight > 0 && space > 0 && space < menuHeight ? Math.floor(space) : null)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    scroller?.addEventListener('scroll', measure, true)
+    return () => {
+      window.removeEventListener('resize', measure)
+      scroller?.removeEventListener('scroll', measure, true)
+    }
+  }, [plans.length, row.reason])
   return (
-    <div className="np-menu plan-assign-menu" ref={root} role="menu" aria-label="归到" data-testid="plan-assign-menu">
+    <div
+      className={`np-menu plan-assign-menu${placement === 'up' ? ' plan-assign-menu--up' : ''}`}
+      ref={root}
+      role="menu"
+      aria-label="归到"
+      data-testid="plan-assign-menu"
+      style={maxHeight ? { maxHeight, overflowY: 'auto' } : undefined}
+    >
       {plans.map((plan) => (
         <button
           type="button"

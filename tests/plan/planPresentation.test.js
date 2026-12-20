@@ -40,7 +40,7 @@ it('TC-012 USD amount helpers keep grouping, rounding and small amounts', () => 
 it('P-01/CNY fee in USD uses the cycle exchange rate', () => {
   expect(feeInUSD({ price: 100, exchangeRate: 6.73 }, 'CNY')).toBeCloseTo(14.8588, 3)
   expect(feeInUSD({ price: 100, exchangeRate: 7 }, 'USD')).toBe(100)
-  expect(feeInUSD({ price: 100, exchangeRate: null }, 'CNY')).toBe(100)
+  expect(feeInUSD({ price: 100, exchangeRate: null }, 'CNY')).toBeNull()
 })
 it('P-01 buildPlanView selects current cycle by default, 至少 on partial missing, shortfall orange', () => {
   const cycles = [
@@ -86,4 +86,16 @@ it('P-03 no fee period and fallback cycles from queryPlan', () => {
   )
   expect(cycles).toHaveLength(1)
   expect(cycles[0]).toMatchObject({ valueUSD: 40, multiplier: 2, missingModels: ['x'], failedSources: [] })
+})
+
+it('审核2-2 人民币无汇率时倍数/回本为—，订阅费仍按原币种显示', () => {
+  const plan = { price: 100, billingDay: 1, cycles: [{ id: 'c', start: '2026-12-01', end: '2027-01-01', price: 100 }], stopped: false }
+  const view = buildPlanView({
+    plan,
+    cycles: [{ id: 'c', start: '2026-12-01', end: '2027-01-01', price: 100, valueUSD: 225, multiplier: 2.25, breakevenDay: 2, missingModels: [], failedSources: [], exchangeRate: null }],
+    selectedIndex: -1, today: '2026-12-20', currency: 'CNY',
+  })
+  expect(view.multiplierText).toBe('—')
+  expect(view.breaker).toBeNull()
+  expect(view.feeText).toBe('折合约 $225 / 订阅费 ¥100')
 })

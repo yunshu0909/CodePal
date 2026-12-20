@@ -175,9 +175,9 @@ function makeApi(options = {}) {
     emitStats: (payload = { revision: 2 }) => listeners.forEach((callback) => callback(payload)),
   }
   if (options.calendar) {
-    api.aggregateUsageCalendar = vi.fn(async () => ({
+    api.aggregateUsageCalendar = vi.fn(async (params) => ({
       success: true,
-      data: structuredClone(typeof options.calendar === 'function' ? options.calendar() : options.calendar),
+      data: structuredClone(typeof options.calendar === 'function' ? options.calendar(params) : options.calendar),
     }))
   }
   api.__plansCount = () => plans.length
@@ -791,4 +791,270 @@ it('返工3 顶部添加订阅默认选有没算进订阅用量且还没加过�
   const pop = screen.getByTestId('plan-add-popover')
   expect(within(pop).getByLabelText('哪家')).toHaveValue('google')
   expect(within(pop).getByText('会把本机检测到的 Antigravity · Google 算进来：本月 3M')).toBeVisible()
+})
+
+
+it('审核2-1 选中的期统计中：主角统计中、副行提示稍后更新，柱顶写…，不显示横杠和折合约横杠', async () => {
+  const history = [
+    makeCycle('2026-11-13', '2026-12-13', { price: 100, valueUSD: 953, multiplier: 9.5, breakevenDay: 1 }),
+    makeCycle('2026-12-13', '2027-01-13', { id: '2026-12-13:2027-01-13:0', price: 100, current: true, pending: true, valueUSD: null, multiplier: null, breakevenDay: null }),
+  ]
+  makeApi({
+    plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }],
+    ledgers: { codex: { price: 100, billingDay: 13, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-13:2027-01-13:0', start: '2026-12-13', end: '2027-01-13', price: 100 }] } },
+    histories: { codex: history },
+  })
+  await visit()
+  const card = cardOf('ChatGPT Pro')
+  expect(card.querySelector('.plan-hero').textContent).toBe('统计中')
+  expect(card.querySelector('.plan-hero').textContent).not.toContain('×')
+  expect(within(card).getByText('这期还在统计，稍后自动更新')).toBeVisible()
+  expect(within(card).queryByText(/折合约 —/)).toBeNull()
+  const bars = within(card).getAllByTestId('plan-past-bar')
+  expect(bars).toHaveLength(2)
+  expect(bars[1].querySelector('.plan-pv').textContent).toBe('…')
+  expect(bars[0].querySelector('.plan-pv').textContent).toBe('9.5×')
+})
+
+it('审核2-2 人民币卡没有汇率：倍数、还差、回本都是—，订阅费按原币种显示', async () => {
+  makeApi({
+    plans: [{ id: 'p-zhipu00000001', templateId: 'zhipu', name: '智谱 GLM Coding Plan', currency: 'CNY', routes: [{ provider: 'zhipu' }] }],
+    ledgers: { 'p-zhipu00000001': { price: 100, billingDay: 1, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-01:2027-01-01:0', start: '2026-12-01', end: '2027-01-01', price: 100 }] } },
+    histories: { 'p-zhipu00000001': [makeCycle('2026-12-01', '2027-01-01', { price: 100, current: true, exchangeRate: null, valueUSD: 225, multiplier: 2.25, breakevenDay: 2 })] },
+    metadata: { 'p-zhipu00000001': { type: '未知', suggestedPrice: null, suggestedBillingDay: null } },
+  })
+  await visit()
+  const card = cardOf('智谱 GLM Coding Plan')
+  expect(card.querySelector('.plan-hero').textContent).toBe('—')
+  expect(within(card).getByText('折合约 $225 / 订阅费 ¥100')).toBeVisible()
+  expect(within(card).queryByText(/第 2 天/)).toBeNull()
+  expect(within(card).queryByText(/还差/)).toBeNull()
+})
+
+it('审核2-3 添加订阅第二步失败后重试只对刚建好的卡重试 savePlan，不重复 addPlan，也不换模板', async () => {
+  const setup = makeApi()
+  const originalSave = setup.api.savePlan.getMockImplementation()
+  let attempts = 0
+  setup.api.savePlan.mockImplementation(async (payload) => {
+    if (payload.planId === 'p-google00000001' && attempts++ === 0) return { success: false, error: 'EIO' }
+    return originalSave(payload)
+  })
+  await visit()
+  fireEvent.click(screen.getByRole('button', { name: '添加订阅' }))
+  const pop = screen.getByTestId('plan-add-popover')
+  expect(within(pop).getByLabelText('哪家')).toHaveValue('google')
+  fireEvent.change(within(pop).getByLabelText('订阅费'), { target: { value: '19.99' } })
+  fireEvent.change(within(pop).getByLabelText('扣费日'), { target: { value: '6' } })
+  fireEvent.click(within(pop).getByRole('button', { name: '添加' }))
+  expect(await within(pop).findByText('没存上：写不进 CodePal 设置文件，填的数还在，可以再点一次')).toBeVisible()
+  expect(setup.api.addPlan).toHaveBeenCalledTimes(1)
+  expect(within(pop).getByLabelText('哪家')).toHaveValue('google')
+  expect(within(pop).getByLabelText('订阅费')).toHaveValue('19.99')
+  fireEvent.click(within(pop).getByRole('button', { name: '添加' }))
+  await waitFor(() => expect(setup.api.savePlan).toHaveBeenCalledTimes(2))
+  expect(setup.api.addPlan).toHaveBeenCalledTimes(1)
+  expect(await screen.findByText('已添加 Google AI（agy）')).toBeVisible()
+  await waitFor(() => expect(screen.queryByTestId('plan-add-popover')).toBeNull())
+  const addedCard = await waitFor(() => cardOf('Google AI（agy）'))
+  expect(within(addedCard).getByRole('button', { name: '改价格' })).toBeVisible()
+})
+
+it('审核2-4 归到菜单下方空间不够时向上展开，菜单不裁在滚动区外', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/plan/plan.css'), 'utf8')
+  expect(css).toMatch(/\.plan-assign-menu--up\s*\{[^}]*top:\s*auto/)
+  expect(css).toMatch(/\.plan-assign-menu--up\s*\{[^}]*bottom:/)
+  const unassigned = {
+    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
+    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
+  }
+  makeApi({ unassigned })
+  await visit()
+  await screen.findByText('Antigravity · Google')
+  const originalRect = HTMLElement.prototype.getBoundingClientRect
+  const originalOffset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+  HTMLElement.prototype.getBoundingClientRect = function rect() {
+    if (this.getAttribute?.('data-testid') === 'plan-content-scroll-container') return { top: 52, bottom: 448, left: 0, right: 500, width: 500, height: 396, x: 0, y: 52 }
+    if (this.classList?.contains('plan-assign-anchor')) return { top: 430, bottom: 454, left: 400, right: 480, width: 80, height: 24, x: 400, y: 430 }
+    return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0 }
+  }
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() { return this.classList?.contains('plan-assign-menu') ? 180 : 0 },
+  })
+  try {
+    const row = screen.getAllByTestId('plan-unassigned-row')[0]
+    fireEvent.click(within(row).getByRole('button', { name: '归到…' }))
+    const menu = screen.getByTestId('plan-assign-menu')
+    expect(menu).toHaveClass('plan-assign-menu--up')
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = originalRect
+    if (originalOffset) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffset)
+  }
+})
+
+it('审核2-5 读不出 / 全缺价的往期也能点柱看那期并回到本期', async () => {
+  const failed = [{ id: 'codex', code: 'EACCES', path: '~/.codex/sessions' }]
+  makeApi({
+    plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }],
+    ledgers: { codex: { price: 100, billingDay: 13, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-13:2027-01-13:0', start: '2026-12-13', end: '2027-01-13', price: 100 }] } },
+    histories: { codex: [
+      makeCycle('2026-11-13', '2026-12-13', { price: 100, valueUSD: null, multiplier: null, failedSources: failed }),
+      makeCycle('2026-12-13', '2027-01-13', { id: '2026-12-13:2027-01-13:0', price: 100, current: true, valueUSD: null, multiplier: null, failedSources: failed }),
+    ] },
+  })
+  await visit()
+  const card = cardOf('ChatGPT Pro')
+  expect(within(card).getAllByTestId('plan-past-bar')).toHaveLength(2)
+  fireEvent.click(within(card).getAllByTestId('plan-past-bar')[0])
+  expect(within(card).getByText('11.13–12.13')).toBeVisible()
+  expect(within(card).getByRole('button', { name: '回到本期' })).toBeVisible()
+  fireEvent.click(within(card).getByRole('button', { name: '回到本期' }))
+  expect(within(card).queryByRole('button', { name: '回到本期' })).toBeNull()
+  cleanup()
+
+  makeApi({
+    plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }],
+    ledgers: { codex: { price: 100, billingDay: 13, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-13:2027-01-13:0', start: '2026-12-13', end: '2027-01-13', price: 100 }] } },
+    histories: { codex: [
+      makeCycle('2026-11-13', '2026-12-13', { price: 100, valueUSD: null, multiplier: null, missingModels: ['GPT-6.3 Astra'] }),
+      makeCycle('2026-12-13', '2027-01-13', { id: '2026-12-13:2027-01-13:0', price: 100, current: true, valueUSD: null, multiplier: null, missingModels: ['GPT-6.3 Astra'] }),
+    ] },
+  })
+  await visit()
+  const card2 = cardOf('ChatGPT Pro')
+  expect(within(card2).getAllByTestId('plan-past-bar')).toHaveLength(2)
+  fireEvent.click(within(card2).getAllByTestId('plan-past-bar')[0])
+  expect(within(card2).getByText('11.13–12.13')).toBeVisible()
+  expect(within(card2).getByRole('button', { name: '回到本期' })).toBeVisible()
+  fireEvent.click(within(card2).getByRole('button', { name: '回到本期' }))
+  expect(within(card2).queryByRole('button', { name: '回到本期' })).toBeNull()
+})
+
+it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据没回来时显示骨架不闪 0', async () => {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  const [y, m] = today.split('-').map(Number)
+  const currentMonth = `${y}-${String(m).padStart(2, '0')}`
+  const prevDate = new Date(Date.UTC(y, m - 2, 1))
+  const prevMonth = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, '0')}`
+  const prevDay = `${prevMonth}-26`
+  const currDay = `${currentMonth}-10`
+  const makeDay = () => ({
+    status: 'ready',
+    total: 1_000_000,
+    sources: { claude: { total: 1_000_000, models: { 'Claude Opus 5.5': { input: 1_000_000, output: 0, cacheRead: 0, cacheCreate: 0, total: 1_000_000 } } } },
+  })
+  const setup = makeApi({
+    plans: [{ id: 'claude', templateId: 'claude', name: 'Claude Code 订阅', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] }],
+    ledgers: { claude: { version: 0, cycles: [], stopped: false } },
+    histories: { claude: [] },
+    metadata: { claude: { type: '未知', suggestedPrice: null, suggestedBillingDay: 25 } },
+    today,
+    calendar: { days: {} },
+  })
+  const pendingCalls = []
+  setup.api.aggregateUsageCalendar.mockImplementation((params) => new Promise((resolve) => {
+    pendingCalls.push({ params, resolve })
+  }))
+  render(<PlanManagementPage />)
+  expect(await screen.findByText('还没填订阅费')).toBeVisible()
+  const card = cardOf('Claude Code 订阅')
+  expect(within(card).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+  expect(card.querySelector('.plan-hero-hint .np-sk')).not.toBeNull()
+  await waitFor(() => expect(pendingCalls.length).toBeGreaterThanOrEqual(2))
+  expect(pendingCalls.map((call) => call.params.month).sort()).toEqual([prevMonth, currentMonth].sort())
+  await act(async () => {
+    for (const call of pendingCalls) {
+      call.resolve({ success: true, data: { days: { [call.params.month === prevMonth ? prevDay : currDay]: makeDay() } } })
+    }
+  })
+  expect(await within(card).findByText(/本期 11\.25 起已用 2M，折合约 \$8/)).toBeVisible()
+})
+
+it('审核2-7 补价格保存后全页所有卡、本月用量和未归列表都重取', async () => {
+  const unassigned = {
+    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
+    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
+  }
+  const setup = makeApi({
+    unassigned,
+    calendar: { days: {} },
+    histories: {
+      claude: CLAUDE_HISTORY,
+      codex: [makeCycle('2026-12-13', '2027-01-13', { price: 100, current: true, valueUSD: 450, multiplier: 4.5, breakevenDay: 2, missingModels: ['GPT-6.3 Astra'] })],
+    },
+  })
+  await visit()
+  await waitFor(() => expect(setup.api.queryUnassignedUsage).toHaveBeenCalled())
+  await waitFor(() => expect(setup.api.aggregateUsageCalendar).toHaveBeenCalled())
+  const historyCalls = () => ({
+    claude: setup.api.planHistory.mock.calls.filter(([arg]) => arg.planId === 'claude').length,
+    codex: setup.api.planHistory.mock.calls.filter(([arg]) => arg.planId === 'codex').length,
+  })
+  const historyBefore = historyCalls()
+  const unassignedBefore = setup.api.queryUnassignedUsage.mock.calls.length
+  const calendarBefore = setup.api.aggregateUsageCalendar.mock.calls.length
+  const card = cardOf('ChatGPT Pro')
+  fireEvent.click(within(card).getByRole('button', { name: '补价格' }))
+  const pop = screen.getByTestId('plan-missing-price-popover')
+  for (const [suffix, value] of [['输入价', '8'], ['输出价', '40'], ['缓存读价', '0.4'], ['缓存写价', '10']]) {
+    fireEvent.change(within(pop).getByLabelText(`GPT-6.3 Astra ${suffix}`), { target: { value } })
+  }
+  fireEvent.click(within(pop).getByRole('button', { name: '保存' }))
+  expect(await screen.findByText('价格已保存')).toBeVisible()
+  await waitFor(() => {
+    const after = historyCalls()
+    expect(after.claude).toBeGreaterThan(historyBefore.claude)
+    expect(after.codex).toBeGreaterThan(historyBefore.codex)
+  })
+  await waitFor(() => expect(setup.api.queryUnassignedUsage.mock.calls.length).toBeGreaterThan(unassignedBefore))
+  await waitFor(() => expect(setup.api.aggregateUsageCalendar.mock.calls.length).toBeGreaterThan(calendarBefore))
+})
+
+it('审核2-8 添加订阅弹层每月一行只在下拉里显示币种，输入框不再带 $ / ¥ 前缀', async () => {
+  makeApi()
+  await visit()
+  fireEvent.click(screen.getByRole('button', { name: '添加订阅' }))
+  const pop = screen.getByTestId('plan-add-popover')
+  const priceBox = pop.querySelector('.plan-price-input')
+  expect(priceBox.querySelector('.plan-currency')).toBeNull()
+  expect(priceBox.textContent).not.toMatch(/[$¥]/)
+  expect(within(pop).getByLabelText('币种')).toHaveValue('USD')
+})
+
+it('审核2-9 重新添加归档的订阅：先 readPlan 拿真实 version 再 savePlan，不固定 expectedVersion 0', async () => {
+  const setup = makeApi()
+  const originalRead = setup.api.readPlan.getMockImplementation()
+  setup.api.readPlan.mockImplementation(async (payload) => {
+    if (payload.planId === 'p-google00000001') {
+      return { success: true, data: { plan: { price: 20, billingDay: 6, autoRenew: false, version: 3, cycles: [{ id: '2026-12-06:2027-01-06:0', start: '2026-12-06', end: '2027-01-06', price: 20 }], stopped: false }, metadata: { type: '未知' }, today: '2026-12-20' } }
+    }
+    return originalRead(payload)
+  })
+  setup.api.queryPlan.mockImplementation(async (payload) => {
+    if (payload.planId === 'p-google00000001') {
+      return { success: true, data: { version: 3, cycleId: payload.cycleId, total: 40, models: [], exchangeRate: 6.73 } }
+    }
+    const plan = { price: 125, version: 1 }
+    return { success: true, data: { version: plan.version, cycleId: payload.cycleId, total: payload.planId === 'claude' ? 1843 : 953, models: [], exchangeRate: 6.73 } }
+  })
+  setup.api.savePlan.mockImplementation(async (payload) => {
+    if (payload.planId === 'p-google00000001') {
+      if (payload.expectedVersion !== 3) return { success: false, error: 'PLAN_CONFLICT' }
+      return { success: true, data: { plan: { version: 4, price: payload.price, billingDay: payload.billingDay, autoRenew: false, stopped: false, cycles: [{ id: '2026-12-06:2027-01-06:0', start: '2026-12-06', end: '2027-01-06', price: payload.price }] }, metadata: { type: '未知' }, today: '2026-12-20' } }
+    }
+    return { success: true, data: { plan: { version: 1, cycles: [], stopped: false }, metadata: { type: '未知' }, today: '2026-12-20' } }
+  })
+  await visit()
+  fireEvent.click(screen.getByRole('button', { name: '添加订阅' }))
+  const pop = screen.getByTestId('plan-add-popover')
+  fireEvent.change(within(pop).getByLabelText('订阅费'), { target: { value: '20' } })
+  fireEvent.change(within(pop).getByLabelText('扣费日'), { target: { value: '6' } })
+  fireEvent.click(within(pop).getByRole('button', { name: '添加' }))
+  await waitFor(() => expect(setup.api.savePlan).toHaveBeenCalled())
+  const call = setup.api.savePlan.mock.calls.find(([arg]) => arg.planId === 'p-google00000001')?.[0]
+  expect(call).toMatchObject({ planId: 'p-google00000001', expectedVersion: 3, price: 20, billingDay: 6 })
+  expect(setup.api.readPlan.mock.calls.some(([arg]) => arg.planId === 'p-google00000001')).toBe(true)
+  expect(await screen.findByText('已添加 Google AI（agy）')).toBeVisible()
 })

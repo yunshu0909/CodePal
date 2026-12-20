@@ -6,8 +6,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-/** @param {string} planId @param {{version?: number, revision?: number, statsRevision?: number}} [deps] @returns {object} */
-export default function usePlanHistory(planId, { version, revision, statsRevision } = {}) {
+/** @param {string} planId @param {{version?: number, revision?: number, statsRevision?: number, priceRevision?: number}} [deps] @returns {object} */
+export default function usePlanHistory(planId, { version, revision, statsRevision, priceRevision } = {}) {
   const supported = typeof window !== 'undefined' && typeof window.electronAPI?.planHistory === 'function'
   const [state, setState] = useState(() => ({ cycles: null, loading: supported, error: null, loaded: false }))
   const alive = useRef(true)
@@ -42,6 +42,6 @@ export default function usePlanHistory(planId, { version, revision, statsRevisio
   }, [])
   useEffect(() => {
     void read()
-  }, [read, version, revision, statsRevision])
+  }, [read, version, revision, statsRevision, priceRevision])
   return { ...state, supported, refetch: read }
 }

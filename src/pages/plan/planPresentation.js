@@ -33,11 +33,12 @@ export function formatUsdAmount(value) {
   if (value > 0) return '$' + value.toFixed(2)
   return '$0'
 }
-/** @param {number|null} value 金额（美元，可带两位小数） @returns {string} 订阅费显示 */
-export function formatFee(value) {
+/** @param {number|null} value 金额（默认美元，可带两位小数） @param {'USD'|'CNY'} [currency] @returns {string} 订阅费显示 */
+export function formatFee(value, currency = 'USD') {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
-  if (Number.isInteger(value)) return '$' + value.toLocaleString('en-US')
-  return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const symbol = currencySymbol(currency)
+  if (Number.isInteger(value)) return symbol + value.toLocaleString('en-US')
+  return symbol + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 /** @param {'USD'|'CNY'} [currency] @returns {string} 币种符号 */
 export function currencySymbol(currency) {
@@ -56,7 +57,7 @@ export function feeInUSD(cycle, currency = 'USD') {
   if (typeof price !== 'number' || !Number.isFinite(price)) return null
   if (currency !== 'CNY') return price
   const rate = cycle?.exchangeRate
-  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? price / rate : price
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? price / rate : null
 }
 /** @param {object|null} usage @param {'USD'|'CNY'} currency @returns {object|null} 旧导出保留 */
 export function usageInCurrency(usage, currency) {
@@ -147,19 +148,26 @@ export function normalizeCycles(cycles, currency = 'USD') {
     const current = index === list.length - 1
     const missingModels = Array.isArray(cycle.missingModels) ? cycle.missingModels : []
     const failedSources = Array.isArray(cycle.failedSources) ? cycle.failedSources : []
+    const pending = cycle.pending === true
     const valueUSD = typeof cycle.valueUSD === 'number' && Number.isFinite(cycle.valueUSD) ? cycle.valueUSD : null
     const rate = typeof cycle.exchangeRate === 'number' && Number.isFinite(cycle.exchangeRate) ? cycle.exchangeRate : null
     const fee = feeInUSD({ ...cycle, exchangeRate: rate }, currency)
-    const multiplier = typeof cycle.multiplier === 'number' && Number.isFinite(cycle.multiplier)
+    const rawMultiplier = typeof cycle.multiplier === 'number' && Number.isFinite(cycle.multiplier)
       ? cycle.multiplier
       : valueUSD === null || !fee ? null : valueUSD / fee
+    // 人民币没有汇率时不能把人民币当美元算：倍数和回本一律算不出；统计中的期先不给倍数
+    const multiplier = pending || fee === null ? null : rawMultiplier
+    const breakevenDay = pending || fee === null || multiplier === null
+      ? null
+      : typeof cycle.breakevenDay === 'number' && Number.isFinite(cycle.breakevenDay) ? cycle.breakevenDay : null
     return {
       ...cycle,
       current,
+      pending,
       estimated: cycle.estimated === true,
       valueUSD,
       multiplier,
-      breakevenDay: typeof cycle.breakevenDay === 'number' && Number.isFinite(cycle.breakevenDay) ? cycle.breakevenDay : null,
+      breakevenDay,
       missingModels,
       failedSources,
       unverifiable: cycle.unverifiable === true,
@@ -230,19 +238,24 @@ export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadat
   const state = !hasFee ? 'unset' : paused ? 'paused' : expired ? 'expired' : 'active'
 
   const selectedFail = Boolean(selected && (selected.failedSources.length > 0 || selected.unverifiable))
-  const fullMissing = Boolean(selected && !selectedFail && selected.missingModels.length > 0 && selected.valueUSD === null)
-  const partialMissing = Boolean(selected && !selectedFail && !fullMissing && selected.missingModels.length > 0)
+  const selectedPending = Boolean(selected && !selectedFail && selected.pending)
+  const fullMissing = Boolean(selected && !selectedFail && !selectedPending && selected.missingModels.length > 0 && selected.valueUSD === null)
+  const partialMissing = Boolean(selected && !selectedFail && !selectedPending && !fullMissing && selected.missingModels.length > 0)
   const fee = selected ? feeInUSD(selected, currency) : null
   const shortfall = selected && fee !== null && selected.valueUSD !== null ? fee - selected.valueUSD : null
+  const feeDisplay = selected
+    ? (fee !== null ? formatFee(fee) : (typeof selected.price === 'number' ? formatFee(selected.price, currency) : '—'))
+    : '—'
 
   const result = {
     hasFee, state, paused, expired, daysLeft, tag, buttonLabel, list, currentIndex, selectedIndex: safeSelected,
     selected, current, isCurrent, selectedFail, fullMissing, partialMissing, fee,
+    pending: selectedPending,
     rangeText: selected ? formatRange(selected.start, selected.end) : '',
-    multiplierText: selected ? formatMultiplier(selected.multiplier) : '—',
+    multiplierText: selectedPending ? '' : selected ? formatMultiplier(selected.multiplier) : '—',
     heroPrefix: partialMissing ? '至少 ' : '',
     breaker: null,
-    feeText: selected ? `折合约 ${formatUsdAmount(selected.valueUSD)} / 订阅费 ${formatFee(fee)}${selected.estimated ? '（估）' : ''}` : '',
+    feeText: selected && !selectedPending ? `折合约 ${formatUsdAmount(selected.valueUSD)} / 订阅费 ${feeDisplay}${selected.estimated ? '（估）' : ''}` : '',
     missingText: selected && selected.missingModels.length ? `${selected.missingModels.join('、')} 没有 API 价` : '',
     failLines: selectedFail
       ? (selected.failedSources.length
@@ -254,7 +267,7 @@ export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadat
   if (!hasFee) {
     result.noFeeHint = describeNoFeeHint({ plan, metadata, today, tokens: monthUsage?.tokens || 0, cost: monthUsage?.cost ?? null, formatToken })
   }
-  if (selected && !selectedFail && !fullMissing) {
+  if (selected && !selectedFail && !fullMissing && !selectedPending) {
     if (selected.breakevenDay !== null) {
       result.breaker = { tone: 'green', text: `第 ${selected.breakevenDay} 天${isCurrent ? '就' : ''}回本` }
     } else if (shortfall !== null && shortfall > 0) {

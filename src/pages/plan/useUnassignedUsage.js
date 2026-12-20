@@ -13,8 +13,8 @@ export function thisMonthRange() {
   return { start: `${y}-${String(m).padStart(2, '0')}-01`, end: next }
 }
 
-/** @param {number} revision @param {number} statsRevision @returns {{data: object|null, error: boolean, loading: boolean}} */
-export default function useUnassignedUsage(revision, statsRevision) {
+/** @param {number} revision @param {number} statsRevision @param {number} priceRevision @returns {{data: object|null, error: boolean, loading: boolean}} */
+export default function useUnassignedUsage(revision, statsRevision, priceRevision = 0) {
   const [state, setState] = useState({ data: null, error: false, loading: true })
   const alive = useRef(true)
   const ticket = useRef(0)
@@ -44,6 +44,6 @@ export default function useUnassignedUsage(revision, statsRevision) {
         if (!alive.current || my !== ticket.current) return
         setState((old) => ({ ...old, error: true, loading: false }))
       })
-  }, [revision, statsRevision])
+  }, [revision, statsRevision, priceRevision])
   return state
 }

@@ -107,6 +107,7 @@
 .plan-page .plan-amt span { font-weight: 500; color: var(--fg-2); }
 .plan-page .plan-assign-button { font-size: 11.5px; }
 .plan-page .plan-assign-menu { width: 220px; right: 0; top: 30px; }
+.plan-page .plan-assign-menu--up { top: auto; bottom: 30px; }
 .plan-page .plan-menu-item { grid-template-columns: minmax(0, 1fr); padding: 6px 8px 6px 12px; }
 .plan-page .plan-unassigned-note { padding: 8px 0; }
 .plan-page .plan-glabel .cnt { margin-left: auto; font-weight: 400; font-family: var(--num); }

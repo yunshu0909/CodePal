@@ -6,7 +6,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import usePopoverDismiss from '../../../hooks/usePopoverDismiss'
-import { currencySymbol } from '../planPresentation'
 import { channelLabel } from '../planPresentation'
 import { familyOf } from '../channels'
 import { formatToken } from '../../usage/calendarUtils'
@@ -71,6 +70,7 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
   const root = useRef(null)
   const alive = useRef(true)
   const dirtyCurrency = useRef(false)
+  const createdPlanIdRef = useRef(null)
   const dismissed = usePopoverDismiss(root, onClose)
   useEffect(() => {
     alive.current = true
@@ -97,6 +97,7 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
     if (saving || dismissed.current || !template) return
     setSubmitted(true)
     if (priceInvalid || dayInvalid) return
+    touchedTemplate.current = true
     setSaving(true)
     setError('')
     let result = null
@@ -107,10 +108,12 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
         currencyChanged: dirtyCurrency.current && currency !== template.currency,
         price,
         billingDay,
+        createdPlanId: createdPlanIdRef.current,
       })
     } catch {}
     if (!alive.current) return
     if (result?.success === false) {
+      if (result.createdPlanId) createdPlanIdRef.current = result.createdPlanId
       setSaving(false)
       setError(result.message || FAIL_TEXT)
       return
@@ -142,7 +145,7 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
           <select
             aria-label="哪家"
             value={templateId}
-            disabled={saving}
+            disabled={saving || Boolean(createdPlanIdRef.current)}
             onChange={(e) => {
               touchedTemplate.current = true
               setTemplateId(e.target.value)
@@ -161,7 +164,7 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
             <select
               aria-label="币种"
               value={currency}
-              disabled={saving}
+              disabled={saving || Boolean(createdPlanIdRef.current)}
               onChange={(e) => {
                 dirtyCurrency.current = true
                 setCurrency(e.target.value)
@@ -172,7 +175,6 @@ export default function AddSubscriptionPopover({ templates = [], plans = [], ini
             </select>
           </div>
           <div className={`np-in plan-in plan-price-input ${saving ? 'plan-busy' : ''}`}>
-            <span className="plan-currency">{currencySymbol(currency)}</span>
             <input
               aria-label="订阅费"
               inputMode="decimal"

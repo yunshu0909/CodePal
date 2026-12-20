@@ -50,7 +50,7 @@ function routeAllowsModel(route, sourceId, model) {
  * 把日历里这张卡对应来源的用量按日期筛出来，算 Token 和折合美元。
  * @param {object|null} calendar aggregateUsageCalendar data @param {object} plan @param {string} start YYYY-MM-DD 含 @returns {{tokens: number, cost: number|null}}
  */
-export function summarizePlanUsage(calendar, plan, start) {
+export function summarizePlanUsage(calendar, plan, start, end = null) {
   const routes = Array.isArray(plan?.routes) ? plan.routes : []
   let tokens = 0
   let cost = 0
@@ -58,6 +58,7 @@ export function summarizePlanUsage(calendar, plan, start) {
   const days = calendar?.days && typeof calendar.days === 'object' ? calendar.days : {}
   for (const [date, day] of Object.entries(days)) {
     if (!date || date < start) continue
+    if (end && date > end) continue
     if (!day || day.status !== 'ready' || !day.sources) continue
     const models = new Map()
     for (const [sourceId, src] of Object.entries(day.sources)) {
@@ -95,22 +96,52 @@ export function summarizePlanUsage(calendar, plan, start) {
   if (!tokens) return { tokens: 0, cost: 0 }
   return { tokens, cost: hasCost ? cost : null }
 }
-/** @param {number} [statsRevision] @returns {object|null} aggregateUsageCalendar data */
-export default function usePlanMonthUsage(statsRevision = 0) {
-  const [data, setData] = useState(null)
+function beijingMonthOffset(offset) {
+  const today = new Date(Date.now() + 8 * 3600000)
+  const y = today.getUTCFullYear()
+  const m = today.getUTCMonth() + 1
+  const base = new Date(Date.UTC(y, m - 1 + offset, 1))
+  return `${base.getUTCFullYear()}-${String(base.getUTCMonth() + 1).padStart(2, '0')}`
+}
+/** @param {number} [statsRevision] @param {number} [priceRevision] @returns {{data: object|null, loading: boolean}} 合并本月和上月的 aggregateUsageCalendar 数据 */
+export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0) {
+  const hasApi = typeof window !== 'undefined' && typeof window.electronAPI?.aggregateUsageCalendar === 'function'
+  const [state, setState] = useState(() => ({ data: null, loading: hasApi }))
   const alive = useRef(true)
   const ticket = useRef(0)
-  const month = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
+  const currentMonth = beijingMonthOffset(0)
+  const previousMonth = beijingMonthOffset(-1)
   const read = useCallback(async () => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null
-    if (typeof api?.aggregateUsageCalendar !== 'function') return
+    if (typeof api?.aggregateUsageCalendar !== 'function') {
+      setState({ data: null, loading: false })
+      return
+    }
     const my = ++ticket.current
+    setState((old) => ({ ...old, loading: old.data == null }))
     try {
-      const result = await api.aggregateUsageCalendar({ month })
+      const [currentResult, previousResult] = await Promise.all([
+        Promise.resolve(api.aggregateUsageCalendar({ month: currentMonth })),
+        Promise.resolve(api.aggregateUsageCalendar({ month: previousMonth })),
+      ])
       if (!alive.current || my !== ticket.current) return
-      if (result?.success) setData(result.data || null)
-    } catch {}
-  }, [month])
+      const currentData = currentResult?.success ? currentResult.data : null
+      const previousData = previousResult?.success ? previousResult.data : null
+      const base = currentData || previousData
+      if (!base) {
+        setState((old) => ({ ...old, loading: false }))
+        return
+      }
+      const days = {
+        ...(previousData?.days && typeof previousData.days === 'object' ? previousData.days : {}),
+        ...(currentData?.days && typeof currentData.days === 'object' ? currentData.days : {}),
+      }
+      setState({ data: { ...base, days }, loading: false })
+    } catch {
+      if (!alive.current || my !== ticket.current) return
+      setState((old) => ({ ...old, loading: false }))
+    }
+  }, [currentMonth, previousMonth])
   useEffect(() => {
     alive.current = true
     void read()
@@ -118,6 +149,6 @@ export default function usePlanMonthUsage(statsRevision = 0) {
       alive.current = false
       ticket.current += 1
     }
-  }, [read, statsRevision])
-  return data
+  }, [read, statsRevision, priceRevision])
+  return state
 }
