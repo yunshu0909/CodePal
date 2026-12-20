@@ -38,7 +38,7 @@ const deferred = () => {
 /** 真实账本服务 + IPC 校验接成 window.electronAPI；gates 里排着的 deferred 依次挡住存储写入（模拟那一笔还在保存） */
 function ledgerApi({ plan = PLAN, now = '2026-09-16T04:00:00Z', metadata = { type: 'Pro', suggestedPrice: null, suggestedBillingDay: null } } = {}) {
   const data = { planLedgerV1: { schemaVersion: 1, plans: { claude: structuredClone(plan), codex: structuredClone(UNSET) } } }
-  const a = { gates: [], total: 751, metadata }
+  const a = { gates: [], total: 751, metadata, statsListeners: [] }
   const store = {
     get: (k) => structuredClone(data[k]),
     set: async (k, v) => { if (a.gates.length) await a.gates.shift().promise; data[k] = structuredClone(v) },
@@ -55,7 +55,11 @@ function ledgerApi({ plan = PLAN, now = '2026-09-16T04:00:00Z', metadata = { typ
     savePlan: vi.fn(call('plan-save')),
     actPlan: vi.fn(call('plan-action')),
     queryPlan: vi.fn(async ({ planId, cycleId }) => ({ success: true, data: { version: data.planLedgerV1.plans[planId].version, cycleId, total: a.total, models: [] } })),
-    onUsageStatisticsChanged: vi.fn((cb) => { a.emitStats = cb; return () => {} }),
+    onUsageStatisticsChanged: vi.fn((cb) => {
+      a.statsListeners.push(cb)
+      return () => { const i = a.statsListeners.indexOf(cb); if (i >= 0) a.statsListeners.splice(i, 1) }
+    }),
+    emitStats: (payload = { revision: 2 }) => { a.statsListeners.forEach((cb) => cb(payload)) },
   })
   window.electronAPI = a
   return a

@@ -28,6 +28,26 @@ function routeMatchesRow(route, row) {
 export function matchTemplateForRow(templates, row) {
   return (templates || []).find((template) => (template.routes || []).some((route) => routeMatchesRow(route, row))) || null
 }
+/**
+ * 顶部「添加订阅」默认选哪家：有没算进订阅用量且还没加过的第一个；都没有就选第一个还没加过的。
+ * 从「归到… → 添加订阅…」来时仍预选能对上的模板。
+ * @param {{templates?: Array<object>, plans?: Array<object>, rows?: Array<object>, preselectedId?: string|null}} input
+ * @returns {string}
+ */
+export function pickDefaultTemplateId({ templates = [], plans = [], rows = [], preselectedId = null } = {}) {
+  if (preselectedId && templates.some((template) => template.id === preselectedId)) return preselectedId
+  const addedIds = new Set()
+  for (const plan of plans || []) {
+    if (plan?.templateId) addedIds.add(plan.templateId)
+    if (plan?.id) addedIds.add(plan.id)
+  }
+  const available = templates.filter((template) => !addedIds.has(template.id))
+  const withUsage = available.find((template) =>
+    (rows || []).some((row) => (template.routes || []).some((route) => routeMatchesRow(route, row))))
+  if (withUsage) return withUsage.id
+  if (available.length) return available[0].id
+  return templates[0]?.id || ''
+}
 /** @param {Array<object>} templates @param {Array<object>} rows @param {object} template @returns {{text: string, matched: boolean}} */
 export function addHintText(templates, rows, template) {
   const matching = (rows || []).filter((row) => (template?.routes || []).some((route) => routeMatchesRow(route, row)))
@@ -38,9 +58,10 @@ export function addHintText(templates, rows, template) {
 }
 
 /** @param {object} props @returns {JSX.Element} */
-export default function AddSubscriptionPopover({ templates = [], initialTemplateId, rows = [], onAdd, onClose }) {
-  const firstId = templates.find((t) => t.id === initialTemplateId)?.id || templates[0]?.id || ''
+export default function AddSubscriptionPopover({ templates = [], plans = [], initialTemplateId, rows = [], onAdd, onClose }) {
+  const firstId = pickDefaultTemplateId({ templates, plans, rows, preselectedId: initialTemplateId })
   const [templateId, setTemplateId] = useState(firstId)
+  const touchedTemplate = useRef(false)
   const template = templates.find((t) => t.id === templateId) || templates[0] || null
   const [currency, setCurrency] = useState(template?.currency || 'USD')
   const [draft, setDraft] = useState({ price: '', billingDay: '6' })
@@ -60,6 +81,12 @@ export default function AddSubscriptionPopover({ templates = [], initialTemplate
   useEffect(() => {
     if (!dirtyCurrency.current && chosen?.currency) setCurrency(chosen.currency)
   }, [chosen?.id, chosen?.currency])
+  // 顶部打开时没算进订阅的用量可能还在读：刚读回来、用户又没手动改过哪家，就换成默认该选的那家
+  useEffect(() => {
+    if (initialTemplateId || touchedTemplate.current) return
+    const preferred = pickDefaultTemplateId({ templates, plans, rows, preselectedId: initialTemplateId })
+    if (preferred) setTemplateId((old) => (old === preferred ? old : preferred))
+  }, [templates, plans, rows, initialTemplateId])
 
   const price = draft.price.trim() === '' ? NaN : Number(draft.price)
   const billingDay = draft.billingDay.trim() === '' ? NaN : Number(draft.billingDay)
@@ -116,7 +143,10 @@ export default function AddSubscriptionPopover({ templates = [], initialTemplate
             aria-label="哪家"
             value={templateId}
             disabled={saving}
-            onChange={(e) => setTemplateId(e.target.value)}
+            onChange={(e) => {
+              touchedTemplate.current = true
+              setTemplateId(e.target.value)
+            }}
           >
             {templates.map((t) => (
               <option key={t.id} value={t.id}>{t.name}</option>

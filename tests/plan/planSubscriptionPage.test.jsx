@@ -617,7 +617,7 @@ it('P-09 保存失败：弹层内红字原因，填的数保留，Toast 红点�
   fireEvent.click(within(add).getByRole('button', { name: '添加' }))
   expect(await within(add).findByText('没存上：写不进 CodePal 设置文件，填的数还在，可以再点一次')).toBeVisible()
   expect(within(add).getByLabelText('订阅费')).toHaveValue('19.99')
-  expect(setup2.api.addPlan).toHaveBeenCalledWith({ templateId: 'claude' })
+  expect(setup2.api.addPlan).toHaveBeenCalledWith({ templateId: 'google' })
   expect(await screen.findByText('保存失败')).toBeVisible()
 })
 
@@ -694,4 +694,101 @@ it('formatMultiplier 一位小数、≥100 取整；折合美元按定稿格式'
   expect(formatMultiplier(100)).toBe('100×')
   expect(formatMultiplier(123.4)).toBe('123×')
   expect(formatMultiplier(null)).toBe('—')
+})
+it('返工1 统计变化连续两次：往期和没算进订阅的用量各重取两次', async () => {
+  const unassigned = {
+    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
+    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
+  }
+  const setup = makeApi({
+    plans: [{ id: 'claude', templateId: 'claude', name: 'Claude Max', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] }],
+    ledgers: { claude: { price: 125, billingDay: 6, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-06:2027-01-06:0', start: '2026-12-06', end: '2027-01-06', price: 125 }] } },
+    histories: { claude: CLAUDE_HISTORY },
+    unassigned,
+  })
+  await visit()
+  await waitFor(() => expect(setup.api.queryUnassignedUsage).toHaveBeenCalled())
+  await act(async () => {})
+  const historyBefore = setup.api.planHistory.mock.calls.length
+  const unassignedBefore = setup.api.queryUnassignedUsage.mock.calls.length
+  for (const revision of [2, 3]) {
+    await act(async () => {
+      setup.api.emitStats({ revision })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+  await waitFor(() => expect(setup.api.planHistory.mock.calls.length).toBeGreaterThanOrEqual(historyBefore + 2))
+  await waitFor(() => expect(setup.api.queryUnassignedUsage.mock.calls.length).toBeGreaterThanOrEqual(unassignedBefore + 2))
+  expect(setup.api.planHistory.mock.calls.length).toBe(historyBefore + 2)
+  expect(setup.api.queryUnassignedUsage.mock.calls.length).toBe(unassignedBefore + 2)
+})
+
+it('返工1 没有订阅时统计变化也让没算进订阅的用量重取两次，卸载后退订', async () => {
+  const unassigned = {
+    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
+    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
+  }
+  const setup = makeApi({ plans: [], ledgers: {}, histories: {}, metadata: {}, unassigned })
+  const view = render(<PlanManagementPage />)
+  expect(await screen.findByText('还没有订阅')).toBeVisible()
+  await waitFor(() => expect(setup.api.queryUnassignedUsage).toHaveBeenCalled())
+  await act(async () => {})
+  const before = setup.api.queryUnassignedUsage.mock.calls.length
+  for (const revision of [2, 3]) {
+    await act(async () => {
+      setup.api.emitStats({ revision })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+  await waitFor(() => expect(setup.api.queryUnassignedUsage.mock.calls.length).toBeGreaterThanOrEqual(before + 2))
+  expect(setup.api.queryUnassignedUsage.mock.calls.length).toBe(before + 2)
+  const after = setup.api.queryUnassignedUsage.mock.calls.length
+  view.unmount()
+  setup.api.emitStats({ revision: 4 })
+  await act(async () => {})
+  expect(setup.api.queryUnassignedUsage.mock.calls.length).toBe(after)
+})
+
+it('返工2 添加订阅弹层「每月」一行：币种下拉窄、价格输入占剩余宽度，样式和结构都在弹层内', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/plan/plan.css'), 'utf8')
+  expect(css).toMatch(/\.plan-fee-row\s+\.plan-currency-select\s*\{[^}]*width:\s*110px/)
+  expect(css).toMatch(/\.plan-fee-row\s+\.plan-currency-select\s*\{[^}]*flex:\s*none/)
+  expect(css).toMatch(/\.plan-fee-row\s+\.plan-price-input\s*\{[^}]*flex:\s*1/)
+  expect(css).toMatch(/\.plan-add-pop\s*\{[^}]*width:\s*270px/)
+  makeApi()
+  await visit()
+  fireEvent.click(screen.getByRole('button', { name: '添加订阅' }))
+  const pop = screen.getByTestId('plan-add-popover')
+  const feeRow = within(pop).getByText('每月').closest('.plan-pop-row')
+  const fee = feeRow.querySelector('.plan-fee-row')
+  const currency = fee.querySelector('.plan-currency-select')
+  const price = fee.querySelector('.plan-price-input')
+  expect(currency).not.toBeNull()
+  expect(price).not.toBeNull()
+  expect(currency.querySelector('select')).toHaveAttribute('aria-label', '币种')
+  expect(price.querySelector('input')).toHaveAttribute('aria-label', '订阅费')
+  expect(fee.querySelectorAll(':scope > .plan-in')).toHaveLength(2)
+})
+
+it('返工3 顶部添加订阅默认选有没算进订阅用量且还没加过的那家（已有 Claude Code + agy 用量 → Google AI）', async () => {
+  const unassigned = {
+    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
+    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
+  }
+  makeApi({
+    plans: [{ id: 'claude', templateId: 'claude', name: 'Claude Max', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] }],
+    ledgers: { claude: { price: 125, billingDay: 6, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-06:2027-01-06:0', start: '2026-12-06', end: '2027-01-06', price: 125 }] } },
+    histories: { claude: CLAUDE_HISTORY },
+    unassigned,
+  })
+  await visit()
+  expect(await screen.findByText('Antigravity · Google')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '添加订阅' }))
+  const pop = screen.getByTestId('plan-add-popover')
+  expect(within(pop).getByLabelText('哪家')).toHaveValue('google')
+  expect(within(pop).getByText('会把本机检测到的 Antigravity · Google 算进来：本月 3M')).toBeVisible()
 })

@@ -50,7 +50,7 @@ const complete = card => !card.loading && (!card.cycle || Boolean(card.usage));
  * @param {Array<{id: string, name: string}>} [plans] 套餐清单（顺序即卡片顺序）；清单变了由调用方换 key 重挂
  * @returns {object} Ordered cards with trusted IPC callbacks.
  */
-export default function usePlanData(notify, plans = DEFAULT_PLANS, onStats) {
+export default function usePlanData(notify, plans = DEFAULT_PLANS) {
   const IDS = plans.map(p => p.id);
   const NAMES = Object.fromEntries(plans.map(p => [p.id, p.name]));
   const memory = pageMemory('plan');
@@ -197,10 +197,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS, onStats) {
   useEffect(() => {
     alive.current = true;
     IDS.forEach(id => void refresh(id));
-    const remove = window.electronAPI?.onUsageStatisticsChanged?.(() => {
-      onStats?.();
-      IDS.forEach(id => void refresh(id, true));
-    });
+    const remove = window.electronAPI?.onUsageStatisticsChanged?.(() => IDS.forEach(id => void refresh(id, true)));
     return () => {
       alive.current = false;
       IDS.forEach(id => {
@@ -209,7 +206,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS, onStats) {
       });
       if (typeof remove === 'function') remove();
     };
-  }, [refresh, onStats]);
+  }, [refresh]);
   // seen：用户点的时候看着的那张卡的账本版本和最后一期（续费 / 停 / 改已结束周期价格用）。
   // 切回时垫着上次的卡，它可能比刚读到的旧：按看到的提交，账本在别处变过主进程就拒绝
   const mutate = useCallback((id, kind, value, operationId, seen) => {

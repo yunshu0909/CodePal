@@ -37,9 +37,9 @@ function normalizeCatalog(data, old) {
   return { ...old, ...source, plans, templates }
 }
 
-/** @param {{catalog: object, revision: number, statsRevision: number, monthUsage: object|null, onChanged: Function, onStats: Function}} props @returns {JSX.Element} */
-function PlanCards({ catalog, revision, statsRevision, monthUsage, onChanged, onStats }) {
-  const { cards } = usePlanData(notifyToast, catalog.plans, onStats)
+/** @param {{catalog: object, revision: number, statsRevision: number, monthUsage: object|null, onChanged: Function}} props @returns {JSX.Element} */
+function PlanCards({ catalog, revision, statsRevision, monthUsage, onChanged }) {
+  const { cards } = usePlanData(notifyToast, catalog.plans)
   const byId = useMemo(() => Object.fromEntries(catalog.plans.map((plan) => [plan.id, plan])), [catalog.plans])
   return (
     <div className="plan-cards" data-testid="plan-page-content">
@@ -86,6 +86,17 @@ export default function PlanManagementPage() {
   useEffect(() => {
     void loadCatalog()
   }, [loadCatalog])
+
+  // 统计变化由页面自己订阅：P-07 没有订阅卡时，下面的列表和本月用量也要跟着刷新。
+  // 清单变化后重新订阅，保证卡片重挂后页面这份监听仍然在（真实 preload 会同时通知所有监听）。
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.electronAPI : null
+    if (typeof api?.onUsageStatisticsChanged !== 'function') return undefined
+    const remove = api.onUsageStatisticsChanged(() => setStatsRevision((v) => v + 1))
+    return () => {
+      if (typeof remove === 'function') remove()
+    }
+  }, [catalog])
 
   const unassigned = useUnassignedUsage(revision, statsRevision)
   const monthUsage = usePlanMonthUsage(statsRevision)
@@ -223,6 +234,7 @@ export default function PlanManagementPage() {
     <span className="plan-add-anchor">
       <AddSubscriptionPopover
         templates={templates}
+        plans={plans}
         initialTemplateId={addState.templateId}
         rows={looseRows}
         onAdd={handleAdd}
@@ -291,7 +303,6 @@ export default function PlanManagementPage() {
               statsRevision={statsRevision}
               monthUsage={monthUsage}
               onChanged={changed}
-              onStats={setStatsRevision}
             />
             <UnassignedList
               data={unassigned.data}

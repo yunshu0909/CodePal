@@ -78,8 +78,8 @@
 .plan-page .plan-price-pop .plan-readonly { padding: 0 2px; }
 .plan-page .plan-currency { flex: none; margin-right: 4px; color: var(--fg-3); font-weight: 500; }
 .plan-page .plan-fee-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.plan-page .plan-currency-select { width: 56px; flex: none; padding: 0 4px; }
-.plan-page .plan-price-input { flex: 1; min-width: 0; }
+.plan-page .plan-pop-row .plan-fee-row .plan-currency-select { width: 110px; flex: none; padding: 0 4px; }
+.plan-page .plan-pop-row .plan-fee-row .plan-price-input { flex: 1; width: auto; min-width: 0; }
 .plan-page .plan-in--select { padding: 0 6px; }
 .plan-page .plan-in--select select { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; font: inherit; color: var(--fg); outline: none; }
 .plan-page .plan-in.plan-busy { background: var(--card); box-shadow: none; }
