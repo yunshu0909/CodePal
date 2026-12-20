@@ -10,8 +10,7 @@
  * @module electron/services/usageLogScanService
  */
 
-const path = require('path')
-const { claudeProjectsDir, codexSessionsDir } = require('../platform/toolPaths')
+const { claudeProjectsDirs, codexSessionsDir, dshSessionsDirs } = require('../platform/toolPaths')
 const os = require('os')
 const { readClaudeUsageLines } = require('../logScanner')
 const common = require('./usageLogScan/common')
@@ -36,20 +35,28 @@ async function findEarliestLogDate(deps = {}) {
   const findCodexFn = deps.findEarliestCodexDateFn || findEarliestCodexDate
   const findDshFn = deps.findEarliestDshDateFn || findEarliestDshDate
 
-  const claudeBasePath = claudeProjectsDir({ homeDir, env: deps.env })
-  const codexBasePath = codexSessionsDir({ homeDir, env: deps.env })
-  const dshBasePath = path.join(homeDir, '.dsh', 'sessions')
+  const rootOptions = { homeDir, env: deps.env, platform: deps.platform }
+  const claudeRoots = claudeProjectsDirs(rootOptions)
+  const codexBasePath = codexSessionsDir(rootOptions)
+  const dshRoots = dshSessionsDirs(rootOptions)
 
-  const [claudeExists, codexExists, dshExists] = await Promise.all([
-    pathExistsFn(claudeBasePath),
+  const existingRoots = async (roots) => {
+    const result = []
+    for (const root of roots) {
+      if (await pathExistsFn(root)) result.push(root)
+    }
+    return result
+  }
+  const [claudeExisting, codexExists, dshExisting] = await Promise.all([
+    existingRoots(claudeRoots),
     pathExistsFn(codexBasePath),
-    pathExistsFn(dshBasePath)
+    existingRoots(dshRoots)
   ])
 
   const [claudeDate, codexDate, dshDate] = await Promise.all([
-    claudeExists ? findClaudeFn(claudeBasePath, deps).catch(() => null) : Promise.resolve(null),
+    claudeExisting.length > 0 ? findClaudeFn(claudeExisting, deps).catch(() => null) : Promise.resolve(null),
     codexExists ? findCodexFn(codexBasePath, deps).catch(() => null) : Promise.resolve(null),
-    dshExists ? findDshFn(dshBasePath, deps).catch(() => null) : Promise.resolve(null)
+    dshExisting.length > 0 ? findDshFn(dshExisting, deps).catch(() => null) : Promise.resolve(null)
   ])
 
   // DSH 进不了起点探测，它早于另外两源的用量就会被累计至今静默漏算

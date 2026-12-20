@@ -18,6 +18,7 @@ const { effectiveEnv } = require('../platform/toolPaths')
 const SCAN_ENV_KEYS = [
   'CLAUDE_CONFIG_DIR',
   'CODEX_HOME',
+  'DSH_HOME',
   'CODEPAL_MODELS_HOME',
   'KIMI_CODE_HOME',
   'KIMI_SHARE_DIR',
@@ -52,7 +53,7 @@ function pickScanEnv(env) {
  * @param {object} [options.extraSources] - 已注入的新来源适配器
  * @returns {{toolEnv: object, background: object|null, extraSources: object, scanSource: Function, primaryScan: Function}}
  */
-function createUsageSourceScanner({ homeDir = os.homedir(), env, background, extraSources } = {}) {
+function createUsageSourceScanner({ homeDir = os.homedir(), env, platform, background, extraSources } = {}) {
   const toolEnv = effectiveEnv({ homeDir, env })
   const backgroundAdapter = background === undefined ? createBackgroundUsageService({ homeDir, env }) : background
   const extraAdapters = extraSources === undefined ? createExtraSourceAdapters({ homeDir, env }) : extraSources
@@ -73,6 +74,7 @@ function createUsageSourceScanner({ homeDir = os.homedir(), env, background, ext
       ...options,
       homeDir,
       env: toolEnv,
+      ...(platform ? { platform } : {}),
       strictScan: true,
       pathExistsFn: async () => true,
     })

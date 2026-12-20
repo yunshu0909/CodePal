@@ -21,8 +21,12 @@ const { scanDshLogsInProcess } = require('./usageLogScanService')
  */
 async function handleDshScanRequest(message) {
   try {
+    const env = { ...(message.env || {}) }
+    if (!env.APPDATA && process.env.APPDATA) env.APPDATA = process.env.APPDATA
     const records = await scanDshLogsInProcess(new Date(message.start), new Date(message.end), {
       homeDir: message.homeDir,
+      env,
+      ...(message.platform ? { platform: message.platform } : {}),
       ...(message.strictScan ? {strictScan:true} : {}),
       ...(message.strictScan ? {pathExistsFn:async path=>{
         try {await require('fs/promises').access(path);return true}

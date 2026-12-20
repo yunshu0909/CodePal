@@ -10,6 +10,7 @@
 const path = require('path')
 const os = require('os')
 const { pathExists, toBeijingDateKey } = require('./common')
+const { dshSessionsDirs, dedupeDirs } = require('../../platform/toolPaths')
 
 /** DSH 会话日志文件名（两代格式） */
 const DSH_LOG_NAME_REGEX = /^session(?:\.v\d+)?\.jsonl\.zstd$/i
@@ -119,7 +120,7 @@ function readDshCreatedAt(filePath, sizeBytes, mtimeMs, deps = {}) {
  * - 文件最后写入时间 < 窗口起点 → 不可能含窗口内事件
  * - 会话创建时间 ≥ 窗口结束 → 不可能含窗口内事件
  *
- * @param {string} basePath - ~/.dsh/sessions
+ * @param {string} basePath - 单个 sessions 根目录
  * @param {Date} startTime - 窗口起点
  * @param {Date} [endTime] - 窗口终点
  * @param {object} [deps] - 依赖注入
@@ -297,17 +298,32 @@ async function scanDshLogsInProcess(start, end, deps = {}) {
     const pathExistsFn = deps.pathExistsFn || pathExists
     const homeDir = deps.homeDir || os.homedir()
     const listFn = deps.listDshSessionLogsFn || listDshSessionLogs
+    const roots = Array.isArray(deps.dshRoots)
+      ? dedupeDirs(deps.dshRoots)
+      : dshSessionsDirs({ homeDir, env: deps.env, platform: deps.platform })
 
-    const basePath = path.join(homeDir, '.dsh', 'sessions')
-    if (!(await pathExistsFn(basePath))) return []
+    const activeRoots = []
+    for (const basePath of roots) {
+      if (await pathExistsFn(basePath)) activeRoots.push(basePath)
+    }
+    if (activeRoots.length === 0) return []
 
-    const listed = await listFn(basePath, start, end, deps)
-    // 下界预筛在扫描层再兜一次，避免自定义列实现漏筛
-    const eligible = (listed || []).filter((item) => {
-      if (!item?.path) return false
-      if (item.mtime instanceof Date && item.mtime < start) return false
-      return true
-    })
+    const listed = []
+    for (const basePath of activeRoots) {
+      const items = await listFn(basePath, start, end, deps)
+      for (const item of items || []) listed.push(item)
+    }
+    // 同一路径只保留一次；下界预筛在扫描层再兜一次，避免自定义列实现漏筛
+    const seenPaths = new Set()
+    const eligible = []
+    for (const item of listed) {
+      if (!item?.path) continue
+      if (item.mtime instanceof Date && item.mtime < start) continue
+      const key = path.resolve(item.path)
+      if (seenPaths.has(key)) continue
+      seenPaths.add(key)
+      eligible.push(item)
+    }
     if (eligible.length === 0) return []
 
     const dshModule = requireDshRecordsModuleSync()
@@ -315,17 +331,49 @@ async function scanDshLogsInProcess(start, end, deps = {}) {
 
     // 逐文件、逐帧处理：读一个、解一帧、解析一帧、立刻释放。
     // 峰值内存只与单帧相关，不会把几十 MB 会话正文同时压在内存里。
-    const selected = dshModule.selectHighestGenerationFiles(eligible)
+    const selectedByGeneration = dshModule.selectHighestGenerationFiles(eligible)
+    // 同一会话目录在多个根目录各有一份时（目录名通常为 session-<id>），先按目录名去重
+    const seenSessionDirs = new Set()
+    const selected = []
+    for (const item of selectedByGeneration) {
+      const folder = path.basename(path.dirname(String(item.path || '')))
+      if (/^session-/i.test(folder)) {
+        const key = folder.toLowerCase()
+        if (seenSessionDirs.has(key)) continue
+        seenSessionDirs.add(key)
+      }
+      selected.push(item)
+    }
     const records = []
+    // 同一 session id 出现在两个根目录时只算一次：按单文件会话记录取合计最大的一份
+    const recordsBySession = new Map()
+    const sessionOrder = []
+    const anonymousRecords = []
     let failedFiles = 0
+
+    const totalTokens = (list) => (list || []).reduce(
+      (sum, record) => sum + (record.input || 0) + (record.output || 0) + (record.cacheRead || 0) + (record.cacheCreate || 0),
+      0
+    )
 
     for (const item of selected) {
       try {
         // 先读（立即暴露错误），再逐帧交给解析器消费
         const buffer = readDshBufferSync(item.path, deps)
         const lines = iterateDshLines(buffer, deps)
+        const fileRecords = []
         for (const record of collectFn([{ path: item.path, lines }], start, end) || []) {
-          records.push(record)
+          fileRecords.push(record)
+        }
+        const sessionId = fileRecords.find((record) => typeof record?.sessionId === 'string' && record.sessionId.trim())?.sessionId
+        if (sessionId) {
+          if (!recordsBySession.has(sessionId)) sessionOrder.push(sessionId)
+          const current = recordsBySession.get(sessionId)
+          if (!current || totalTokens(fileRecords) > totalTokens(current)) {
+            recordsBySession.set(sessionId, fileRecords)
+          }
+        } else {
+          for (const record of fileRecords) anonymousRecords.push(record)
         }
       } catch {
         // 单文件读取/解压失败静默跳过
@@ -336,6 +384,10 @@ async function scanDshLogsInProcess(start, end, deps = {}) {
       // 但一个窗口要连续解压几十个文件；让出后 GC 有机会回收，避免原生解压在高水位下崩溃。
       await new Promise((resolve) => setImmediate(resolve))
     }
+    for (const sessionId of sessionOrder) {
+      for (const record of recordsBySession.get(sessionId) || []) records.push(record)
+    }
+    for (const record of anonymousRecords) records.push(record)
 
     // 与 Claude 截断同款：降级留痕但不阻断。
     // 否则「日志全读失败」与「确实没有 DSH 用量」对用户完全无法区分。
@@ -357,7 +409,7 @@ async function scanDshLogsInProcess(start, end, deps = {}) {
  * 会话 header（含 createdAt）是文件第一行、也是第一帧，因此只解首帧即可，
  * 不必为探测起点解压全部会话正文。
  *
- * @param {string} dshBasePath - ~/.dsh/sessions
+ * @param {string|string[]} dshBasePath - 单个 sessions 根目录或根目录组
  * @param {object} [deps] - 依赖注入（测试用）
  * @returns {Promise<string|null>} YYYY-MM-DD 或 null
  */
@@ -367,10 +419,22 @@ async function findEarliestDshDate(dshBasePath, deps = {}) {
   const decompressFirstFrameFn = deps.decompressFirstFrameFn
     || (await loadDshZstdModule()).decompressFirstFrame
 
-  const listed = await listFn(dshBasePath, new Date(0), undefined, deps)
+  const roots = Array.isArray(dshBasePath) ? dedupeDirs(dshBasePath) : (dshBasePath ? [dshBasePath] : [])
+  const seenPaths = new Set()
+  const listed = []
+  for (const root of roots) {
+    const items = await listFn(root, new Date(0), undefined, deps)
+    for (const item of items || []) {
+      if (!item?.path) continue
+      const key = path.resolve(item.path)
+      if (seenPaths.has(key)) continue
+      seenPaths.add(key)
+      listed.push(item)
+    }
+  }
   let earliest = null
 
-  for (const item of listed || []) {
+  for (const item of listed) {
     try {
       const raw = await readFileFn(item.path)
       const headerLine = String(decompressFirstFrameFn(raw)).split('\n').find((line) => line.trim())

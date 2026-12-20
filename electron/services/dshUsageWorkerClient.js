@@ -10,6 +10,7 @@
  */
 
 const path = require('path')
+const { pickScanEnv } = require('./usageSourceScan')
 
 /** 默认单次扫描超时：整窗口最坏情况约数十秒，留足余量 */
 const DEFAULT_TIMEOUT_MS = 120000
@@ -19,6 +20,8 @@ const DEFAULT_TIMEOUT_MS = 120000
  *
  * @param {object} [options] - 配置
  * @param {string} [options.homeDir] - 用户主目录
+ * @param {object} [options.env] - 默认环境变量（只挑扫描路径变量传给子进程）
+ * @param {string} [options.platform] - 覆盖平台（测试用）
  * @param {number} [options.timeoutMs] - 单次超时
  * @param {() => object} [options.forkFn] - 启动子进程的工厂（测试注入）
  * @param {object} [options.logger] - 日志器
@@ -26,6 +29,8 @@ const DEFAULT_TIMEOUT_MS = 120000
  */
 function createDshWorkerRunner(options = {}) {
   const homeDir = options.homeDir
+  const platform = options.platform
+  const defaultEnv = pickScanEnv(options.env || process.env)
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS
   const logger = options.logger || console
   const forkFn = options.forkFn || (() => {
@@ -139,6 +144,8 @@ function createDshWorkerRunner(options = {}) {
           start: start.toISOString(),
           end: end.toISOString(),
           homeDir,
+          env: defaultEnv,
+          ...(platform ? { platform } : {}),
           ...(strictScan ? {strictScan:true} : {}),
         })
       } catch (error) {

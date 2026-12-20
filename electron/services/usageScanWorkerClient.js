@@ -75,6 +75,7 @@ function stableError(code, message = code) {
  * @param {object} [options] - 配置
  * @param {string} [options.homeDir] - 默认用户主目录（请求未带时使用）
  * @param {object} [options.env] - 默认环境变量（请求未带时使用）
+ * @param {string} [options.platform] - 覆盖平台（测试用）
  * @param {number} [options.timeoutMs] - 单次超时
  * @param {() => object} [options.forkFn] - 启动子进程的工厂（测试注入）
  * @param {Function} [options.setTimeoutFn] - 计时器工厂（测试注入）
@@ -266,6 +267,7 @@ function createUsageScanWorkerRunner(options = {}) {
           end: end.toISOString(),
           homeDir: request.homeDir ?? options.homeDir,
           env: pickScanEnv(request.env ?? options.env ?? {}),
+          ...(request.platform ?? options.platform ? { platform: request.platform ?? options.platform } : {}),
           strictScan: request.strictScan !== false,
           windowKey: request.windowKey ?? null,
           windowStart: windowStart && !Number.isNaN(windowStart.getTime()) ? windowStart.toISOString() : null,

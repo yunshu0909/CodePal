@@ -10,7 +10,7 @@
  * 窗口上下文：同一次主进程 fillRange 会带同一个 windowKey 连续扫多天，
  * 本进程按 windowKey 创建并复用 createLogScanWindowContext，结果与主进程逐条一致。
  *
- * 协议：父进程 postMessage({ id, source, start, end, homeDir, env, strictScan, windowKey, windowStart })；
+ * 协议：父进程 postMessage({ id, source, start, end, homeDir, env, platform?, strictScan, windowKey, windowStart })；
  * 本进程回 { id, ok:true, records } 或 { id, ok:false, error:{ code?, message } }。
  * 另支持 { type:'releaseWindow', windowKey } 在 fillRange 结束后释放窗口上下文。
  *
@@ -56,6 +56,7 @@ function createUsageScanRequestHandler({ createWindowContextFn = createLogScanWi
     const scanner = createUsageSourceScanner({
       homeDir: message.homeDir,
       env: pickScanEnv(message.env || {}),
+      ...(message.platform ? { platform: message.platform } : {}),
     })
     return (source, start, end, options) => scanner.scanSource(source, start, end, options)
   }

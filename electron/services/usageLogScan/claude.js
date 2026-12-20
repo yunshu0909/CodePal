@@ -8,7 +8,7 @@
  * @module electron/services/usageLogScan/claude
  */
 const path = require('path')
-const { claudeProjectsDir } = require('../../platform/toolPaths')
+const { claudeProjectsDirs, dedupeDirs } = require('../../platform/toolPaths')
 const os = require('os')
 const { scanLogFilesInRange } = require('../../logScanner')
 const { extractProjectNameFromCwd, listJsonlFilesRecursive, normalizeModelName, pathExists, toBeijingDateKey, toSafeInt } = require('./common')
@@ -101,31 +101,67 @@ function pickLatestClaudeRecord(current, incoming) {
  * @param {object} deps - 依赖注入
  * @returns {Promise<Array<object>>}
  */
+/** @param {string} root @returns {Promise<boolean>} 根目录在真实磁盘上是否存在（ENOENT 为不存在，其余错误按存在处理） */
+async function diskDirectoryExists(root) {
+  try {
+    const info = await require('fs/promises').stat(root)
+    return info.isDirectory()
+  } catch (error) {
+    return error?.code !== 'ENOENT'
+  }
+}
+
 async function scanClaudeLogs(start, end, deps = {}) {
   const pathExistsFn = deps.pathExistsFn || pathExists
   const scanLogFilesInRangeFn = deps.scanLogFilesInRangeFn || scanLogFilesInRange
   const homeDir = deps.homeDir || os.homedir()
 
-  // Only trusted main-process consumers can override the isolated projects root.
-  const claudeBasePath = deps.claudeProjectsDir || claudeProjectsDir({ homeDir, env: deps.env })
-  const exists = await pathExistsFn(claudeBasePath)
+  // Only trusted main-process consumers can override the isolated projects root(s).
+  const roots = Array.isArray(deps.claudeProjectsDir)
+    ? dedupeDirs(deps.claudeProjectsDir)
+    : deps.claudeProjectsDir
+      ? [deps.claudeProjectsDir]
+      : claudeProjectsDirs({ homeDir, env: deps.env, platform: deps.platform })
 
-  if (!exists) {
-    return []
+  const activeRoots = []
+  for (const root of roots) {
+    if (await pathExistsFn(root)) activeRoots.push(root)
   }
+  if (activeRoots.length === 0) return []
 
   // 审计开关：置 true 时走"整份读文件"的旧路径，仅用于新旧实现对账（不是生产路径）
   const scanOptions = deps.claudeLegacyWholeFileRead === true ? undefined : { claudeUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}) }
   // 注入窗口上下文时走「每窗口枚举一次 + 每文件解析一次」；按天重建候选集，语义与逐日独立遍历逐条相同
-  const scanResult = deps.windowContext
-    ? await deps.windowContext.scanForDay(claudeBasePath, start, scanOptions || {})
-    : await scanLogFilesInRangeFn(claudeBasePath, start, end, scanOptions)
-  // 同一文件在同一次查询里只解析一次 JSON（跨天复用）；每天只做「窗口裁剪 + messageId 去重」。
-  // 解析结果按「文件顺序 + 行号」保存，因此 streamOrder 的推进顺序与逐日独立解析完全一致。
+  const rawFiles = []
+  let scanned = 0
+  let missingRoots = 0
+  let missingError = null
+  for (const root of activeRoots) {
+    let scanResult
+    try {
+      scanResult = deps.windowContext
+        ? await deps.windowContext.scanForDay(root, start, scanOptions || {})
+        : await scanLogFilesInRangeFn(root, start, end, scanOptions)
+      scanned += 1
+    } catch (error) {
+      // 多根目录里不存在的那个是正常缺省；但一个根目录都没真正扫到时要保持严格扫描的显式失败
+      if (deps.strictScan && error?.message === 'LOG_ENUMERATION_FAILED' && !(await diskDirectoryExists(root))) {
+        missingRoots += 1
+        missingError = error
+        continue
+      }
+      throw error
+    }
+
+    // 同一文件在同一次查询里只解析一次 JSON（跨天复用）；每天只做「窗口裁剪 + messageId 去重」。
+    // 解析结果按「文件顺序 + 行号」保存，因此 streamOrder 的推进顺序与逐日独立解析完全一致。
+    for (const file of scanResult.files || []) rawFiles.push(file)
+  }
+  if (scanned === 0 && missingRoots > 0 && missingError) throw missingError
   const memo = deps.windowContext?.memo
   const parsedFiles = []
 
-  for (const file of scanResult.files || []) {
+  for (const file of rawFiles) {
     const cacheKey = `claude:${file.path}|${file.mtime}`
     let parsed = memo?.get(cacheKey)
 
@@ -219,7 +255,7 @@ async function findFirstClaudeTimestampInFile(filePath, deps = {}) {
  * 不限制采样数：早期文件可能全是 config-only（无 usage 记录），
  *   截断 K 个会让函数返回 null 即使后面有数据。
  *   每个文件 readline 命中首条 timestamp 即停，单文件成本通常 < 几 KB，全量扫描可控。
- * @param {string} claudeBasePath - ~/.claude/projects
+ * @param {string|string[]} claudeBasePath - 单个 projects 根目录或根目录组
  * @param {object} deps - 依赖注入
  * @returns {Promise<string|null>} YYYY-MM-DD（北京时间）或 null
  */
@@ -228,7 +264,20 @@ async function findEarliestClaudeDate(claudeBasePath, deps = {}) {
   const listFiles = deps.listJsonlFilesRecursiveFn || listJsonlFilesRecursive
   const findFirstTs = deps.findFirstClaudeTimestampInFileFn || findFirstClaudeTimestampInFile
 
-  const files = await listFiles(claudeBasePath, deps)
+  const roots = Array.isArray(claudeBasePath)
+    ? dedupeDirs(claudeBasePath)
+    : (claudeBasePath ? [claudeBasePath] : [])
+  const files = []
+  const seen = new Set()
+  for (const root of roots) {
+    const listed = await listFiles(root, deps)
+    for (const file of listed || []) {
+      const key = path.resolve(String(file))
+      if (seen.has(key)) continue
+      seen.add(key)
+      files.push(file)
+    }
+  }
   if (files.length === 0) return null
 
   const stated = []
