@@ -41,15 +41,14 @@ function normalizeCatalog(data, old) {
 /** @param {{catalog: object, revision: number, statsRevision: number, priceRevision: number, onChanged: Function, onPriceSaved: Function}} props @returns {JSX.Element} */
 function PlanCards({ catalog, revision, statsRevision, priceRevision, onChanged, onPriceSaved }) {
   const { cards } = usePlanData(notifyToast, catalog.plans)
-  const ready = cards.length > 0 && cards.every((card) => !card.loading)
   const monthStart = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7) + '-01'
-  // 只有没填订阅费的卡本期起点早于本月 1 号时，才需要上月明细（例如扣费日预填在上月）
+  // 只看没填订阅费的卡自己的账本 / 预填扣费日；本期起点早于本月 1 号时才需要上月明细
   const needsPreviousMonth = cards.some((card) => {
     if (hasFeePlan(card.plan)) return false
     const today = card.today || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
     return noFeePeriod(card.plan, card.metadata, today).start < monthStart
   })
-  const monthUsage = usePlanMonthUsage(statsRevision, priceRevision, { ready, needsPreviousMonth })
+  const monthUsage = usePlanMonthUsage(statsRevision, priceRevision, { needsPreviousMonth })
   const byId = useMemo(() => Object.fromEntries(catalog.plans.map((plan) => [plan.id, plan])), [catalog.plans])
   return (
     <div className="plan-cards" data-testid="plan-page-content">

@@ -5,17 +5,11 @@
  * @module pages/plan/usePlanHistory
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { pageMemory, useRemember } from '../../store/pageMemory'
 
 /** @param {string} planId @param {{version?: number, revision?: number, statsRevision?: number, priceRevision?: number}} [deps] @returns {object} */
 export default function usePlanHistory(planId, { version, revision, statsRevision, priceRevision } = {}) {
   const supported = typeof window !== 'undefined' && typeof window.electronAPI?.planHistory === 'function'
-  const memory = pageMemory('plan-history:' + planId)
-  const [state, setState] = useState(() => {
-    const recalled = supported && Array.isArray(memory.value) ? memory.value : null
-    return { cycles: recalled, loading: supported && recalled == null, error: null, loaded: recalled != null }
-  })
-  useRemember(memory, supported ? state.cycles : null)
+  const [state, setState] = useState(() => ({ cycles: null, loading: supported, error: null, loaded: false }))
   const alive = useRef(true)
   const ticket = useRef(0)
   const read = useCallback(async () => {

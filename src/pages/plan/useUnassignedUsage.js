@@ -4,7 +4,6 @@
  * @module pages/plan/useUnassignedUsage
  */
 import { useEffect, useRef, useState } from 'react'
-import { pageMemory, useRemember } from '../../store/pageMemory'
 
 /** @returns {{start: string, end: string}} 本月（北京时间）起止，end 不含 */
 export function thisMonthRange() {
@@ -16,13 +15,7 @@ export function thisMonthRange() {
 
 /** @param {number} revision @param {number} statsRevision @param {number} priceRevision @returns {{data: object|null, error: boolean, loading: boolean}} */
 export default function useUnassignedUsage(revision, statsRevision, priceRevision = 0) {
-  const hasApi = typeof window !== 'undefined' && typeof window.electronAPI?.queryUnassignedUsage === 'function'
-  const memory = pageMemory('plan-unassigned-usage')
-  const [state, setState] = useState(() => {
-    const recalled = memory.value && typeof memory.value === 'object' ? memory.value : null
-    return { data: recalled, error: false, loading: hasApi && recalled == null }
-  })
-  useRemember(memory, state.data)
+  const [state, setState] = useState({ data: null, error: false, loading: true })
   const alive = useRef(true)
   const ticket = useRef(0)
   useEffect(() => {
