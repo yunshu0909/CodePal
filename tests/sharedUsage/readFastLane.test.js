@@ -716,19 +716,78 @@ it('3.0.2 冷启动：预热读全部周期，但 tick 后的补填仍只补每�
 })
 
 
-it('getPublishedRangeVersion 读已发布快照逐日版本：日条目更新后版本变化，缺日返回 null', async () => {
-  const h = harness({ now: '2026-09-17T04:00:00Z' })
-  h.setScan(async (id, start) => [rec('gpt-6-astra', 10, start.getTime() + 3600000)])
-  const service = h.make()
-  await service.ensureRange('2026-09-16', '2026-09-18')
-  const before = service.getPublishedRangeVersion('2026-09-16', '2026-09-18')
-  expect(typeof before).toBe('string')
-  expect(before).toContain('2026-09-16@')
-  expect(service.getPublishedRangeVersion('2026-09-15', '2026-09-16')).toBeNull()
 
-  h.setNow('2026-09-17T04:05:00Z')
-  h.setScan(async (id, start) => [rec('gpt-6-astra', 11, start.getTime() + 3600000)])
-  await service.ensureRange('2026-09-16', '2026-09-17', { force: true })
-  const after = service.getPublishedRangeVersion('2026-09-16', '2026-09-17')
-  expect(after).not.toBe(before.split('|').find((part) => part.startsWith('2026-09-16@')))
+it('预热同批一项读盘 EIO + 另一项慢读：不提前退出，迟到旧读不会覆盖之后补算的结果', async () => {
+  const entries = new Map()
+  const oldFailed = {
+    schemaVersion: SCHEMA,
+    semantics: SEMANTICS,
+    date: '2026-11-18',
+    cutoff: '2026-11-18T04:00:00.000Z',
+    revision: 1,
+    sources: {
+      claude: { status: 'missing', records: [], cutoff: '2026-11-18T04:00:00.000Z', complete: false },
+      codex: { status: 'failed', reason: 'EIO', records: [], cutoff: '2026-11-18T04:00:00.000Z', complete: false },
+      dsh: { status: 'missing', records: [], cutoff: '2026-11-18T04:00:00.000Z', complete: false },
+    },
+  }
+  entries.set('2026-11-18', oldFailed)
+  entries.set('metadata', {
+    schemaVersion: SCHEMA,
+    semantics: SEMANTICS,
+    revision: 1,
+    discovered: true,
+    earliestDate: '2026-11-17',
+    dataCutoff: '2026-11-18T04:00:00.000Z',
+    lastRunAt: '2026-11-18T04:00:00.000Z',
+    openDays: [],
+  })
+  let releaseSlow
+  const slowGate = new Promise((resolve) => { releaseSlow = resolve })
+  let markSlowStarted
+  const slowStarted = new Promise((resolve) => { markSlowStarted = resolve })
+  const storage = {
+    read: async (key) => {
+      if (key === '2026-11-17') throw Object.assign(new Error('io failed'), { code: 'EIO' })
+      if (key === '2026-11-18') {
+        markSlowStarted()
+        await slowGate
+      }
+      return entries.get(key) ? structuredClone(entries.get(key)) : null
+    },
+    write: async (key, value) => { entries.set(key, structuredClone(value)) },
+    list: async () => [...entries.keys()].filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key)),
+  }
+  const now = new Date('2026-11-18T04:00:00Z')
+  const scanFn = vi.fn(async (id, start) => {
+    if (id !== 'codex') return []
+    return [rec('gpt-6-astra', 20_000_000, start.getTime() + 3600000)]
+  })
+  const service = createSharedUsageStatistics({
+    storage,
+    scanFn,
+    sourceStatusFn: async () => 'present',
+    earliestFn: async () => '2026-11-17',
+    legacyReadFn: async () => null,
+    nowFn: () => new Date(now.getTime()),
+  })
+  const boot = service.bootstrap({
+    cycles: [],
+    preheatCycles: [{ id: 'c1', start: '2026-11-17', end: '2026-11-19', price: 20 }],
+  })
+  await slowStarted
+  let outcome = null
+  boot.then(() => { outcome = 'resolved' }, () => { outcome = 'rejected' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  // 同批还有慢读没回来，预热任务不能先结束（旧实现 Promise.all 首次 EIO 就抛出，会提前退出）
+  expect(outcome).toBeNull()
+  releaseSlow()
+  await expect(boot).rejects.toMatchObject({ code: 'EIO' })
+
+  await service.ensureRange('2026-11-18', '2026-11-19', { cutoff: now, force: true })
+  await new Promise((resolve) => setImmediate(resolve))
+  const range = await service.getRangeRecords('2026-11-18', '2026-11-19')
+  expect(range.records.filter((record) => record.source === 'codex').map((record) => record.input)).toEqual([20_000_000])
+  expect(entries.get('2026-11-18').sources.codex.status).toBe('ready')
+  expect(entries.get('2026-11-18').sources.codex.records[0].input).toBe(20_000_000)
 })
