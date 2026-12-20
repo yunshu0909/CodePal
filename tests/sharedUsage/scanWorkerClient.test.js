@@ -130,9 +130,28 @@ describe('用量扫描 worker 客户端', () => {
       .mockImplementationOnce(() => oldChild)
       .mockImplementationOnce(() => newChild)
     const logger = { warn: vi.fn() }
-    const run = createUsageScanWorkerRunner({ forkFn, timeoutMs: 5, logger })
+    const timers = new Map()
+    let nextTimerId = 0
+    const setTimeoutFn = vi.fn((fn, ms) => {
+      nextTimerId += 1
+      timers.set(nextTimerId, { fn, ms })
+      return nextTimerId
+    })
+    const clearTimeoutFn = vi.fn((id) => { timers.delete(id) })
+    const run = createUsageScanWorkerRunner({
+      forkFn,
+      timeoutMs: 25,
+      logger,
+      setTimeoutFn,
+      clearTimeoutFn,
+    })
 
-    await expect(run(request())).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_TIMEOUT' })
+    const timedOut = run(request())
+    expect(setTimeoutFn).toHaveBeenCalledWith(expect.any(Function), 25)
+    const [firstTimerId, firstTimer] = [...timers.entries()][0]
+    timers.delete(firstTimerId)
+    firstTimer.fn()
+    await expect(timedOut).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_TIMEOUT' })
     expect(oldChild.kill).toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('timed out'))
 
@@ -148,6 +167,7 @@ describe('用量扫描 worker 客户端', () => {
     oldChild.emit('exit', null)
     await expect(second).resolves.toHaveLength(1)
     expect(forkFn).toHaveBeenCalledTimes(2)
+    expect(timers.size).toBe(0)
   })
 
   it('子进程崩溃退出：进行中的请求 reject（稳定不可用码），下一次请求自动重启子进程并成功', async () => {

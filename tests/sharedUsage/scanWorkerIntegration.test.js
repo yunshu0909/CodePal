@@ -339,15 +339,33 @@ describe('sharedUsageStatistics 注入子进程式执行器', () => {
       }
       return fake.forkFn()
     })
+    let nextTimerId = 0
+    const timers = new Map()
+    let markFirstTimer
+    const firstTimerScheduled = new Promise((resolve) => { markFirstTimer = resolve })
+    const setTimeoutFn = vi.fn((fn, ms) => {
+      nextTimerId += 1
+      timers.set(nextTimerId, { fn, ms })
+      if (nextTimerId === 1) markFirstTimer({ id: nextTimerId, fn, ms })
+      return nextTimerId
+    })
+    const clearTimeoutFn = vi.fn((id) => { timers.delete(id) })
     const runner = createUsageScanWorkerRunner({
       forkFn,
       timeoutMs: 10,
       logger: { warn: vi.fn() },
+      setTimeoutFn,
+      clearTimeoutFn,
     })
     const entries = new Map()
     const { service } = createService({ homeDir, entries, scanExecutor: runner })
 
-    await service.ensureRange('2026-09-16', '2026-09-19')
+    const range = service.ensureRange('2026-09-16', '2026-09-19')
+    const firstTimer = await firstTimerScheduled
+    expect(firstTimer.ms).toBe(10)
+    timers.delete(firstTimer.id)
+    firstTimer.fn()
+    await range
 
     expect(entries.get('2026-09-16').sources.claude).toMatchObject({
       status: 'failed',
@@ -358,6 +376,7 @@ describe('sharedUsageStatistics 注入子进程式执行器', () => {
     expect(entries.get('2026-09-18').sources.claude.status).toBe('ready')
     expect(entries.get('2026-09-18').sources.claude.records.length).toBeGreaterThan(0)
     expect(forkFn.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(timers.size).toBe(0)
   })
 
   it('子进程崩溃记 failed（USAGE_SCAN_WORKER_UNAVAILABLE）并自动重启继续扫', async () => {

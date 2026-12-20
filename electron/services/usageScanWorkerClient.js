@@ -35,11 +35,15 @@ function stableError(code, message = code) {
  * @param {object} [options.env] - 默认环境变量（请求未带时使用）
  * @param {number} [options.timeoutMs] - 单次超时
  * @param {() => object} [options.forkFn] - 启动子进程的工厂（测试注入）
+ * @param {Function} [options.setTimeoutFn] - 计时器工厂（测试注入）
+ * @param {Function} [options.clearTimeoutFn] - 清除计时器（测试注入）
  * @param {object} [options.logger] - 日志器
  * @returns {(request: object) => Promise<Array<object>>} 扫描执行器（附带 releaseWindow / dispose）
  */
 function createUsageScanWorkerRunner(options = {}) {
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS
+  const setTimer = typeof options.setTimeoutFn === 'function' ? options.setTimeoutFn : setTimeout
+  const clearTimer = typeof options.clearTimeoutFn === 'function' ? options.clearTimeoutFn : clearTimeout
   const logger = options.logger || console
   const forkFn = options.forkFn || (() => {
     const { utilityProcess } = require('electron')
@@ -60,7 +64,7 @@ function createUsageScanWorkerRunner(options = {}) {
   function failAllPending(code, reason) {
     const dropped = pending.size
     for (const [, entry] of pending) {
-      clearTimeout(entry.timer)
+      clearTimer(entry.timer)
       entry.reject(stableError(code))
     }
     pending.clear()
@@ -85,7 +89,7 @@ function createUsageScanWorkerRunner(options = {}) {
       if (!entry) return
 
       pending.delete(message.id)
-      clearTimeout(entry.timer)
+      clearTimer(entry.timer)
 
       if (!message.ok) {
         const detail = message.error
@@ -148,7 +152,7 @@ function createUsageScanWorkerRunner(options = {}) {
       const id = nextId
       nextId += 1
 
-      const timer = setTimeout(() => {
+      const timer = setTimer(() => {
         if (!pending.has(id)) return
         pending.delete(id)
         logger.warn(`Usage scan worker timed out after ${timeoutMs}ms; restarting worker`)
@@ -182,7 +186,7 @@ function createUsageScanWorkerRunner(options = {}) {
         })
       } catch (error) {
         pending.delete(id)
-        clearTimeout(timer)
+        clearTimer(timer)
         if (child === requestChild) child = null
         try {
           requestChild.kill()
