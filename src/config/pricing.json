@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-20.2",
+  "version": "2026-12-20.3",
   "updatedAt": "2026-12-20",
   "exchangeRate": 6.706,
   "exchangeRateDate": "2026-12-18",
@@ -10,7 +10,8 @@
     "deepseek-v4-1-flash-expires-on-0910": "deepseek-v4.1-flash",
     "k3-256k": "kimi-k3",
     "deepseek-v4-1-flash-1017": "deepseek-v4.1-flash",
-    "deepseek-v4-1-flash-1214": "deepseek-v4.1-flash"
+    "deepseek-v4-1-flash-1214": "deepseek-v4.1-flash",
+    "glm-x-preview-k": "glm-5-4"
   },
   "models": {
     "gpt-6-1-terra": {
@@ -377,6 +378,13 @@
       "cacheRead": 0.034298,
       "cacheWrite": 0.119296
     },
+    "glm-5-4": {
+      "displayName": "GLM-5.4",
+      "input": 1.192962,
+      "output": 4.175365,
+      "cacheRead": 0.29824,
+      "cacheWrite": 1.192962
+    },
     "claude-fable-5": {
       "displayName": "Claude Fable 5",
       "input": 10,
@@ -509,6 +517,13 @@
       "output": 40,
       "cacheRead": 0.4,
       "cacheWrite": 10
+    },
+    "codex-auto-review": {
+      "displayName": "Codex Auto-review",
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0
     }
   }
 }
