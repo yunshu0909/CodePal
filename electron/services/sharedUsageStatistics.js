@@ -473,16 +473,32 @@ function createSharedUsageStatistics({
       ...(entry.legacy ? { legacy: true } : {}),
     }
   }
-  async function fillDay(key, cutoff, context, { force = false, retry = false } = {}) {
-    const old = await loadDay(key)
+  function supplementOf(old, key) {
     // Old versions can close primary partitions while retaining a missing or partial supplementary partition.
-    const supplement = new Set(
+    return new Set(
       [...supplementary].filter((id) => {
         const s = old?.sources[id]
         return !s || (s.status !== 'failed' && key < dayKey(nowFn()) && s.complete === false)
       })
     )
-    if (old && !force && !retry && supplement.size === 0) return false
+  }
+  // 和 fillDay 开头「这一天不用动」共用的一套判断；force / retry 或没有合格缓存都要填。
+  function needsFill(key, { force = false, retry = false, supplement = supplementOf(days.get(key), key) } = {}) {
+    const old = days.get(key)
+    return !old || force || retry || supplement.size > 0
+  }
+  // 快车道：区间里每一天都有合格缓存、且没有要补的补充来源时，不用进队列等后台刷新。
+  async function allCachedNoFill(keys) {
+    for (const key of keys) {
+      await loadDay(key)
+      if (needsFill(key)) return false
+    }
+    return true
+  }
+  async function fillDay(key, cutoff, context, { force = false, retry = false } = {}) {
+    const old = await loadDay(key)
+    const supplement = supplementOf(old, key)
+    if (!needsFill(key, { force, retry, supplement })) return false
     const end = new Date(Math.min(midnight(nextDay(key)).getTime(), cutoff.getTime()))
     if (end <= midnight(key)) return false
     const sources = { ...(old?.sources || {}) }
@@ -650,7 +666,10 @@ function createSharedUsageStatistics({
       else if (earliestDate) {
         const start = month + '-01' > earliestDate ? month + '-01' : earliestDate
         const end = dayKey(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1) - 8 * 3600000))
-        if (start < end) await ensureRange(start, end)
+        if (start < end) {
+          const keys = dates(start, end, new Date(dataCutoff || nowFn()))
+          if (!(await allCachedNoFill(keys))) await ensureRange(start, end)
+        }
       }
       for (const key of Object.keys(calendarSnapshot(month, taskId).data.days)) demand.set(key, nowFn().getTime())
       progress()
@@ -674,10 +693,11 @@ function createSharedUsageStatistics({
         metrics: { scans: 0, cacheHits: 0, records: 0, elapsedMs: 0 },
       }
     const before = scans,
-      started = performance.now(),
-      keys = await ensureRange(cycle.start, cycle.end, { cutoff }),
-      records = []
+      started = performance.now()
+    let keys = dates(cycle.start, cycle.end, cutoff)
+    if (!(await allCachedNoFill(keys))) keys = await ensureRange(cycle.start, cycle.end, { cutoff })
     const publishedCutoff = new Date(dataCutoff || cutoff)
+    const records = []
     for (const key of keys) demand.set(key, nowFn().getTime())
     let missingSource = true,
       pending = false
@@ -720,8 +740,9 @@ function createSharedUsageStatistics({
     if (midnight(start) >= cutoff)
       return { records: [], pending: true, failedSources: [], failedReasons: {}, legacyDays: [], presentSources: [], cutoff: cutoff.toISOString(), revision }
     const before = scans,
-      started = performance.now(),
-      keys = await ensureRange(start, end, { cutoff })
+      started = performance.now()
+    let keys = dates(start, end, cutoff)
+    if (!(await allCachedNoFill(keys))) keys = await ensureRange(start, end, { cutoff })
     const publishedCutoff = new Date(dataCutoff || cutoff)
     const limit = Math.min(publishedCutoff.getTime(), midnight(end).getTime())
     const today = dayKey(nowFn())

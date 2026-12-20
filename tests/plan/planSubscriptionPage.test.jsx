@@ -1090,3 +1090,96 @@ it('复审-空态添加订阅第二步失败：从空态切到有卡时弹层不
   const addedCard = await waitFor(() => cardOf('Claude Code'))
   expect(within(addedCard).getByRole('button', { name: '改价格' })).toBeVisible()
 })
+
+it('3.0.2 没填订阅费卡本期起点在本月：只取本月日历一次', async () => {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  const currentMonth = today.slice(0, 7)
+  const setup = makeApi({
+    plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }],
+    ledgers: { codex: { version: 0, cycles: [], stopped: false } },
+    histories: { codex: [] },
+    metadata: { codex: { type: '未知', suggestedPrice: null, suggestedBillingDay: 13 } },
+    calendar: { today, days: {} },
+  })
+  render(<PlanManagementPage />)
+  expect(await screen.findByText('还没填订阅费')).toBeVisible()
+  await waitFor(() => expect(setup.api.aggregateUsageCalendar).toHaveBeenCalled())
+  await act(async () => {})
+  expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(1)
+  expect(setup.api.aggregateUsageCalendar.mock.calls[0][0]).toMatchObject({ month: currentMonth })
+})
+
+it('3.0.2 没填订阅费卡本期起点在上月：取本月和上月各一次', async () => {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  const [y, m] = today.split('-').map(Number)
+  const currentMonth = `${y}-${String(m).padStart(2, '0')}`
+  const prevDate = new Date(Date.UTC(y, m - 2, 1))
+  const prevMonth = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, '0')}`
+  const setup = makeApi({
+    plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }],
+    ledgers: { codex: { version: 0, cycles: [], stopped: false } },
+    histories: { codex: [] },
+    metadata: { codex: { type: '未知', suggestedPrice: null, suggestedBillingDay: 25 } },
+    calendar: { today, days: {} },
+  })
+  render(<PlanManagementPage />)
+  expect(await screen.findByText(/本期 11\.25 起已用 0/)).toBeVisible()
+  await waitFor(() => expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(2))
+  await act(async () => {})
+  expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(2)
+  expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month).sort()).toEqual([prevMonth, currentMonth].sort())
+})
+
+it('3.0.2 订阅页卸载再挂载：第一帧就显示上次的倍数、没填订阅费卡的用量和未归用量，不是骨架', async () => {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  const currentMonth = today.slice(0, 7)
+  const unassigned = {
+    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
+    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
+  }
+  const calendar = {
+    today,
+    days: {
+      [`${currentMonth}-10`]: {
+        status: 'ready',
+        total: 1_000_000,
+        sources: { codex: { total: 1_000_000, models: { 'GPT-6.1 Sol': { input: 1_000_000, output: 0, cacheRead: 0, cacheCreate: 0, total: 1_000_000 } } } },
+      },
+    },
+  }
+  const setup = makeApi({
+    plans: [
+      { id: 'claude', templateId: 'claude', name: 'Claude Max', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] },
+      { id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] },
+    ],
+    ledgers: { claude: { price: 125, billingDay: 6, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-06:2027-01-06:0', start: '2026-12-06', end: '2027-01-06', price: 125 }] }, codex: { version: 0, cycles: [], stopped: false } },
+    metadata: { claude: { type: 'Max', suggestedPrice: null, suggestedBillingDay: 6 }, codex: { type: '未知', suggestedPrice: null, suggestedBillingDay: null } },
+    histories: { claude: CLAUDE_HISTORY, codex: [] },
+    unassigned,
+    calendar,
+  })
+  await visit()
+  await waitFor(() => expect(cardOf('Claude Max').querySelector('.plan-hero').textContent).toBe('14.7×'))
+  await waitFor(() => expect(within(cardOf('ChatGPT Pro')).getByText(/本月已用 1M，折合约 \$2/)).toBeVisible())
+  await waitFor(() => expect(screen.getByTestId('plan-unassigned-row')).toBeVisible())
+  await act(async () => {})
+  cleanup()
+
+  const pending = () => new Promise(() => {})
+  setup.api.readPlan.mockImplementation(pending)
+  setup.api.planHistory.mockImplementation(pending)
+  setup.api.queryUnassignedUsage.mockImplementation(pending)
+  setup.api.aggregateUsageCalendar.mockImplementation(pending)
+  render(<PlanManagementPage />)
+  await screen.findByText('我的订阅')
+  const claude = cardOf('Claude Max')
+  expect(claude.querySelector('.plan-hero').textContent).toBe('14.7×')
+  expect(claude).not.toHaveClass('plan-sk')
+  const codex = cardOf('ChatGPT Pro')
+  expect(within(codex).getByText(/本月已用 1M，折合约 \$2/)).toBeVisible()
+  expect(codex.querySelector('.plan-month-sk')).toBeNull()
+  expect(screen.getByTestId('plan-unassigned-row')).toBeVisible()
+  await waitFor(() => expect(setup.api.planHistory.mock.calls.length).toBeGreaterThan(2))
+  expect(setup.api.queryUnassignedUsage).toHaveBeenCalled()
+  expect(setup.api.aggregateUsageCalendar).toHaveBeenCalled()
+})

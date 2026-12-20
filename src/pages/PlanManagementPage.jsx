@@ -15,6 +15,7 @@ import AddSubscriptionPopover, { matchTemplateForRow, useAddSubscriptionForm } f
 import usePlanData from './plan/usePlanData'
 import useUnassignedUsage from './plan/useUnassignedUsage'
 import usePlanMonthUsage from './plan/usePlanMonthUsage'
+import { hasFeePlan, noFeePeriod } from './plan/planPresentation'
 import './plan/plan.css'
 
 const FALLBACK = {
@@ -37,9 +38,18 @@ function normalizeCatalog(data, old) {
   return { ...old, ...source, plans, templates }
 }
 
-/** @param {{catalog: object, revision: number, statsRevision: number, priceRevision: number, monthUsage: object|null, monthLoading: boolean, onChanged: Function, onPriceSaved: Function}} props @returns {JSX.Element} */
-function PlanCards({ catalog, revision, statsRevision, priceRevision, monthUsage, monthLoading, onChanged, onPriceSaved }) {
+/** @param {{catalog: object, revision: number, statsRevision: number, priceRevision: number, onChanged: Function, onPriceSaved: Function}} props @returns {JSX.Element} */
+function PlanCards({ catalog, revision, statsRevision, priceRevision, onChanged, onPriceSaved }) {
   const { cards } = usePlanData(notifyToast, catalog.plans)
+  const ready = cards.length > 0 && cards.every((card) => !card.loading)
+  const monthStart = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7) + '-01'
+  // 只有没填订阅费的卡本期起点早于本月 1 号时，才需要上月明细（例如扣费日预填在上月）
+  const needsPreviousMonth = cards.some((card) => {
+    if (hasFeePlan(card.plan)) return false
+    const today = card.today || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    return noFeePeriod(card.plan, card.metadata, today).start < monthStart
+  })
+  const monthUsage = usePlanMonthUsage(statsRevision, priceRevision, { ready, needsPreviousMonth })
   const byId = useMemo(() => Object.fromEntries(catalog.plans.map((plan) => [plan.id, plan])), [catalog.plans])
   return (
     <div className="plan-cards" data-testid="plan-page-content">
@@ -56,8 +66,8 @@ function PlanCards({ catalog, revision, statsRevision, priceRevision, monthUsage
             revision={revision}
             statsRevision={statsRevision}
             priceRevision={priceRevision}
-            monthUsage={monthUsage}
-            monthLoading={monthLoading}
+            monthUsage={monthUsage.data}
+            monthLoading={monthUsage.loading}
             onPriceSaved={onPriceSaved}
             onSave={(settings, id) => card.onSave(settings, id)}
           />
@@ -102,7 +112,6 @@ export default function PlanManagementPage() {
   }, [catalog])
 
   const unassigned = useUnassignedUsage(revision, statsRevision, priceRevision)
-  const monthUsage = usePlanMonthUsage(statsRevision, priceRevision)
   const handlePriceSaved = useCallback(() => setPriceRevision((v) => v + 1), [])
   const looseRows = useMemo(
     () => [...(unassigned.data?.unassigned || []), ...(unassigned.data?.ambiguous || [])],
@@ -336,8 +345,6 @@ export default function PlanManagementPage() {
               revision={revision}
               statsRevision={statsRevision}
               priceRevision={priceRevision}
-              monthUsage={monthUsage.data}
-              monthLoading={monthUsage.loading}
               onChanged={changed}
               onPriceSaved={handlePriceSaved}
             />

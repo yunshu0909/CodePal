@@ -183,6 +183,15 @@ export function normalizeCycles(cycles, currency = 'USD') {
     }
   })
 }
+/** @param {object} plan @returns {boolean} 这张卡是否已经填了有效的订阅费和扣费日 */
+export function hasFeePlan(plan) {
+  const planCycles = Array.isArray(plan?.cycles) ? plan.cycles : []
+  return Boolean(
+    planCycles.length
+    && typeof plan.price === 'number' && Number.isFinite(plan.price) && plan.price > 0
+    && Number.isInteger(plan.billingDay) && plan.billingDay >= 1 && plan.billingDay <= 31
+  )
+}
 /**
  * 没填订阅费时算本期起点：有扣费日就从这个扣费日算，没有就按本月整月。
  * @param {object} plan @param {object} metadata @param {string} today YYYY-MM-DD
@@ -216,12 +225,7 @@ export function describeNoFeeHint({ plan, metadata, today, tokens, cost, formatT
  * @returns {object}
  */
 export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadata, currency = 'USD', monthUsage = null, formatToken = (n) => String(n) }) {
-  const planCycles = Array.isArray(plan?.cycles) ? plan.cycles : []
-  const hasFee = Boolean(
-    planCycles.length
-    && typeof plan.price === 'number' && Number.isFinite(plan.price) && plan.price > 0
-    && Number.isInteger(plan.billingDay) && plan.billingDay >= 1 && plan.billingDay <= 31
-  )
+  const hasFee = hasFeePlan(plan)
   const list = normalizeCycles(cycles, currency)
   const currentIndex = list.length ? list.length - 1 : -1
   const safeSelected = Number.isInteger(selectedIndex) && selectedIndex >= 0 && selectedIndex < list.length ? selectedIndex : currentIndex

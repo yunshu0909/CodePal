@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { calculateCosts } from '../../store/costCalculator'
+import { pageMemory, useRemember } from '../../store/pageMemory'
 import { familyOf } from './channels'
 
 const SOURCE_FAMILIES = {
@@ -103,10 +104,19 @@ function beijingMonthOffset(offset) {
   const base = new Date(Date.UTC(y, m - 1 + offset, 1))
   return `${base.getUTCFullYear()}-${String(base.getUTCMonth() + 1).padStart(2, '0')}`
 }
-/** @param {number} [statsRevision] @param {number} [priceRevision] @returns {{data: object|null, loading: boolean}} 合并本月和上月的 aggregateUsageCalendar 数据 */
-export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0) {
+/**
+ * @param {number} [statsRevision] @param {number} [priceRevision]
+ * @param {{ready?: boolean, needsPreviousMonth?: boolean}} [options] ready=false 时等卡片读完再取；只有需要上月明细时才多取上月
+ * @returns {{data: object|null, loading: boolean}} 合并本月（及需要时的上月）的 aggregateUsageCalendar 数据
+ */
+export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, { ready = true, needsPreviousMonth = false } = {}) {
   const hasApi = typeof window !== 'undefined' && typeof window.electronAPI?.aggregateUsageCalendar === 'function'
-  const [state, setState] = useState(() => ({ data: null, loading: hasApi }))
+  const memory = pageMemory('plan-month-usage')
+  const [state, setState] = useState(() => {
+    const recalled = memory.value ?? null
+    return { data: recalled, loading: hasApi && recalled == null }
+  })
+  useRemember(memory, state.data)
   const alive = useRef(true)
   const ticket = useRef(0)
   const currentMonth = beijingMonthOffset(0)
@@ -122,7 +132,9 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0) 
     try {
       const [currentResult, previousResult] = await Promise.all([
         Promise.resolve(api.aggregateUsageCalendar({ month: currentMonth })),
-        Promise.resolve(api.aggregateUsageCalendar({ month: previousMonth })),
+        needsPreviousMonth
+          ? Promise.resolve(api.aggregateUsageCalendar({ month: previousMonth }))
+          : Promise.resolve(null),
       ])
       if (!alive.current || my !== ticket.current) return
       const currentData = currentResult?.success ? currentResult.data : null
@@ -141,14 +153,17 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0) 
       if (!alive.current || my !== ticket.current) return
       setState((old) => ({ ...old, loading: false }))
     }
-  }, [currentMonth, previousMonth])
+  }, [currentMonth, previousMonth, needsPreviousMonth])
   useEffect(() => {
     alive.current = true
-    void read()
     return () => {
       alive.current = false
       ticket.current += 1
     }
-  }, [read, statsRevision, priceRevision])
+  }, [])
+  useEffect(() => {
+    if (!ready) return
+    void read()
+  }, [read, statsRevision, priceRevision, ready])
   return state
 }

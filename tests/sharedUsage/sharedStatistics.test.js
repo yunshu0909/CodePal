@@ -110,14 +110,17 @@ it('S11 first-time consumer sees per-range progress while a shared job is alread
   expect(progress.mock.calls.some(([event])=>event.taskId==='calendar'&&event.processedDays===1&&event.totalDays===2)).toBe(true)
   expect(d.scanFn).toHaveBeenCalledTimes(6)
 })
-it('S08 query queued during a tick reports the cutoff of the records it actually returns',async()=>{
+it('S08 query during a tick returns the last cached snapshot and reports the cutoff it actually returns',async()=>{
   const d=fixture();await d.service.tick();d.setNow('2026-09-17T04:10Z')
   let release,entered
   const started=new Promise(r=>{entered=r}),gate=new Promise(r=>{release=r})
   d.scanFn.mockImplementation(async id=>{entered();await gate;return [record('gpt-6-astra',1),record('gpt-6-astra',2,'2026-09-17T04:04Z')]})
   const tick=d.service.tick();await started
-  const query=d.service.getPlanTokens('codex',{start:'2026-09-17',end:'2026-10-17'});await Promise.resolve();await Promise.resolve();release();await tick
-  const result=await query
+  const during=d.service.getPlanTokens('codex',{start:'2026-09-17',end:'2026-10-17'})
+  const cached=await during
+  expect(cached.records.map(r=>r.input)).toEqual([20]);expect(cached.cutoff).toBe('2026-09-17T04:00:00.000Z')
+  release();await tick
+  const result=await d.service.getPlanTokens('codex',{start:'2026-09-17',end:'2026-10-17'})
   expect(result.records.map(r=>r.input)).toEqual([1,2]);expect(result.cutoff).toBe('2026-09-17T04:10:00.000Z')
 })
 it('S06 retry today uses the published cutoff instead of mixing later DSH data into old CLI snapshots',async()=>{
