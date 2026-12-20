@@ -96,6 +96,31 @@ export function summarizePlanUsage(calendar, plan, start, end = null) {
   if (!tokens) return { tokens: 0, cost: 0 }
   return { tokens, cost: hasCost ? cost : null }
 }
+/**
+ * 日历里落在本期范围内、且与这张卡路由相关的失败来源。
+ * @param {object|null} calendar aggregateUsageCalendar data @param {object} plan @param {string} start YYYY-MM-DD 含 @param {string|null} [end] YYYY-MM-DD 含
+ * @returns {Array<{id: string, code?: string, path?: string}>}
+ */
+export function failedSourcesForPlan(calendar, plan, start, end = null) {
+  const routes = Array.isArray(plan?.routes) ? plan.routes : []
+  const days = calendar?.days && typeof calendar.days === 'object' ? calendar.days : {}
+  const found = []
+  const seen = new Set()
+  for (const [date, day] of Object.entries(days)) {
+    if (!date || date < start) continue
+    if (end && date > end) continue
+    const failed = Array.isArray(day?.failedSources) ? day.failedSources : []
+    for (const item of failed) {
+      if (!item?.id) continue
+      if (!routes.some((route) => routeMatchesSource(route, item.id))) continue
+      const key = `${item.id}|${item.code || ''}|${item.path || ''}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      found.push(item)
+    }
+  }
+  return found
+}
 function beijingMonthOffset(offset) {
   const today = new Date(Date.now() + 8 * 3600000)
   const y = today.getUTCFullYear()
@@ -106,14 +131,15 @@ function beijingMonthOffset(offset) {
 /**
  * @param {number} [statsRevision] @param {number} [priceRevision]
  * @param {{needsPreviousMonth?: boolean}} [options] 只有没填订阅费卡的本期起点在上月时，才在确认后再补取上月
- * @returns {{data: object|null, loading: boolean}} 合并本月（及需要时的上月）的 aggregateUsageCalendar 数据
+ * @returns {{current: {month: string, status: string, data: object|null}, previous: {month: string, status: string, data: object|null}, refresh: Function}} 本月与上月各自独立的结果
  */
 export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, { needsPreviousMonth = false } = {}) {
   const hasApi = typeof window !== 'undefined' && typeof window.electronAPI?.aggregateUsageCalendar === 'function'
   const currentMonth = beijingMonthOffset(0)
   const previousMonth = beijingMonthOffset(-1)
-  const monthsKey = `${currentMonth}|${previousMonth}`
-  const refreshKey = `${monthsKey}|${statsRevision}|${priceRevision}`
+  const [retryTick, setRetryTick] = useState(0)
+  const refresh = useCallback(() => setRetryTick((value) => value + 1), [])
+  const refreshKey = `${currentMonth}|${previousMonth}|${statsRevision}|${priceRevision}|${retryTick}`
   const [state, setState] = useState(() => ({
     current: null,
     previous: null,
@@ -123,7 +149,6 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, 
   const alive = useRef(true)
   const currentTicket = useRef(0)
   const previousTicket = useRef(0)
-  const lastComplete = useRef(null)
   useEffect(() => {
     alive.current = true
     return () => {
@@ -148,10 +173,11 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, 
     Promise.resolve(api.aggregateUsageCalendar({ month: currentMonth }))
       .then((result) => {
         if (!alive.current || my !== currentTicket.current) return
+        const data = result?.success && result.data && typeof result.data === 'object' ? result.data : null
         setState((old) => ({
           ...old,
           pendingCurrent: false,
-          current: { month: currentMonth, key: refreshKey, data: result?.success ? result.data : null, error: !result?.success },
+          current: { month: currentMonth, key: refreshKey, data, error: !data },
         }))
       })
       .catch(() => {
@@ -163,7 +189,7 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, 
         }))
       })
   }, [currentMonth, refreshKey])
-  // 确认本期起点在上月后再补取上月；不需要时清掉旧的上月结果
+  // 确认本期起点在上月后再补取上月；按月份单独保存成功 / 失败，不影响本月结果
   useEffect(() => {
     if (!needsPreviousMonth) {
       previousTicket.current += 1
@@ -177,10 +203,11 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, 
     Promise.resolve(api.aggregateUsageCalendar({ month: previousMonth }))
       .then((result) => {
         if (!alive.current || my !== previousTicket.current) return
+        const data = result?.success && result.data && typeof result.data === 'object' ? result.data : null
         setState((old) => ({
           ...old,
           pendingPrevious: false,
-          previous: { month: previousMonth, key: refreshKey, data: result?.success ? result.data : null, error: !result?.success },
+          previous: { month: previousMonth, key: refreshKey, data, error: !data },
         }))
       })
       .catch(() => {
@@ -192,30 +219,29 @@ export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, 
         }))
       })
   }, [needsPreviousMonth, previousMonth, refreshKey])
-  const freshCurrent =
-    state.current?.month === currentMonth && state.current?.key === refreshKey ? state.current : null
-  const freshPrevious =
-    state.previous?.month === previousMonth && state.previous?.key === refreshKey ? state.previous : null
-  let freshData = null
-  if (freshCurrent?.data) {
-    if (!needsPreviousMonth) freshData = freshCurrent.data
-    else if (freshPrevious?.data) {
-      freshData = {
-        ...freshCurrent.data,
-        days: {
-          ...(freshPrevious.data.days && typeof freshPrevious.data.days === 'object' ? freshPrevious.data.days : {}),
-          ...(freshCurrent.data.days && typeof freshCurrent.data.days === 'object' ? freshCurrent.data.days : {}),
-        },
-      }
-    }
+  const currentEntry = state.current?.month === currentMonth ? state.current : null
+  const previousEntry = state.previous?.month === previousMonth ? state.previous : null
+  const currentStatus = !hasApi
+    ? 'idle'
+    : currentEntry?.data
+      ? 'ok'
+      : state.pendingCurrent
+        ? 'loading'
+        : currentEntry
+          ? 'error'
+          : 'loading'
+  const previousStatus = !hasApi || !needsPreviousMonth
+    ? 'idle'
+    : previousEntry?.data
+      ? 'ok'
+      : state.pendingPrevious
+        ? 'loading'
+        : previousEntry
+          ? 'error'
+          : 'loading'
+  return {
+    current: { month: currentMonth, status: currentStatus, data: currentEntry?.data ?? null },
+    previous: { month: previousMonth, status: previousStatus, data: previousEntry?.data ?? null },
+    refresh,
   }
-  if (freshData) lastComplete.current = { monthsKey, needsPreviousMonth, data: freshData }
-  const reusable =
-    !freshData && lastComplete.current?.monthsKey === monthsKey && (!needsPreviousMonth || lastComplete.current.needsPreviousMonth)
-      ? lastComplete.current.data
-      : null
-  const data = freshData || reusable
-  const pending = state.pendingCurrent || (needsPreviousMonth && state.pendingPrevious)
-  const loading = hasApi && !data && (pending || (needsPreviousMonth && !freshPrevious))
-  return { data, loading }
 }

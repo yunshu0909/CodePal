@@ -1169,3 +1169,84 @@ it('3.0.2 返工 1-7：一张付费卡一直统计中，没填订阅费卡照常
   expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month)).toEqual([currentMonth])
   expect(cardOf('Claude Max')).toHaveClass('plan-sk')
 })
+
+it('3.0.2 返工2 1-5②：上月读失败不拖累只需本月的卡，Codex 照常 1M→2M，Claude 显示读不出', async () => {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  const currentMonth = today.slice(0, 7)
+  const [y, m] = today.split('-').map(Number)
+  const prevDate = new Date(Date.UTC(y, m - 2, 1))
+  const prevMonth = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, '0')}`
+  const makeDay = (n) => {
+    const tokens = { input: 1_000_000 * n, output: 0, cacheRead: 0, cacheCreate: 0, total: 1_000_000 * n }
+    return {
+      status: 'ready',
+      total: 1_000_000 * n,
+      failedSources: [],
+      sources: {
+        claude: { total: 1_000_000 * n, models: { 'Claude Opus 5.5': tokens } },
+        codex: { total: 1_000_000 * n, models: { 'GPT-6.1 Sol': tokens } },
+      },
+    }
+  }
+  const setup = makeApi({
+    plans: [
+      { id: 'claude', templateId: 'claude', name: 'Claude Max', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] },
+      { id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] },
+    ],
+    ledgers: { claude: { version: 0, cycles: [], stopped: false }, codex: { version: 0, cycles: [], stopped: false } },
+    metadata: { claude: { type: '未知', suggestedPrice: null, suggestedBillingDay: 25 }, codex: { type: '未知', suggestedPrice: null, suggestedBillingDay: null } },
+    histories: { claude: [], codex: [] },
+    calendar: { today, days: {} },
+  })
+  let version = 1
+  setup.api.aggregateUsageCalendar.mockImplementation(async (params) => {
+    if (params.month === prevMonth) return { success: false, error: 'FAIL' }
+    return { success: true, data: { today, days: { [`${currentMonth}-14`]: makeDay(version) } } }
+  })
+  render(<PlanManagementPage />)
+  await screen.findByText('我的订阅')
+  const codex = cardOf('ChatGPT Pro')
+  expect(await within(codex).findByText(/本月已用 1M/)).toBeVisible()
+  const claude = cardOf('Claude Max')
+  await waitFor(() => expect(within(claude).getByText('读不出')).toHaveClass('np-tag--red'))
+  expect(within(claude).getByRole('button', { name: '重试' })).toBeVisible()
+  expect(within(claude).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+  expect(within(codex).queryByText('读不出')).toBeNull()
+  await act(async () => {
+    version = 2
+    setup.api.emitStats({ revision: 2 })
+  })
+  expect(await within(codex).findByText(/本月已用 2M/)).toBeVisible()
+  expect(within(claude).getByText('读不出')).toBeVisible()
+})
+
+it('3.0.2 返工2 1-5①：日历 ready 但相关来源失败了，Codex 卡显示读不出不是 0', async () => {
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+  const currentMonth = today.slice(0, 7)
+  const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheCreate: 0, total: 1_000_000 }
+  const calendar = {
+    today,
+    days: {
+      [`${currentMonth}-14`]: {
+        status: 'ready',
+        total: 1_000_000,
+        sources: { codex: { total: 1_000_000, models: { 'GPT-6.1 Sol': tokens } } },
+        failedSources: [{ id: 'codex', code: 'EACCES', path: '~/.codex/sessions' }],
+      },
+    },
+  }
+  makeApi({
+    plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }],
+    ledgers: { codex: { version: 0, cycles: [], stopped: false } },
+    histories: { codex: [] },
+    metadata: { codex: { type: '未知', suggestedPrice: null, suggestedBillingDay: 13 } },
+    calendar,
+  })
+  render(<PlanManagementPage />)
+  await screen.findByText('我的订阅')
+  const card = cardOf('ChatGPT Pro')
+  expect(await within(card).findByText('读不出')).toHaveClass('np-tag--red')
+  expect(within(card).getByText(/Codex 的记录读不出/)).toBeVisible()
+  expect(within(card).getByRole('button', { name: '重试' })).toBeVisible()
+  expect(within(card).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+})

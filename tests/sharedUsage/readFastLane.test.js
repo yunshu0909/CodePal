@@ -481,3 +481,138 @@ it('P1 返工：已有残缺主来源的旧封账日要重新进入补账，补�
   expect(result.records.some((record) => record.source === 'agy')).toBe(true)
   expect(result.pending).toBe(false)
 })
+it('P1 返工2 1-2①：日文件已新、metadata 仍旧时重启预热，三个接口按同一份快照口径一致', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const first = rec('gpt-6-astra', 10, '2026-09-17T03:00:00Z')
+    if (end.getTime() >= Date.parse('2026-09-17T04:05:00Z'))
+      return [first, rec('gpt-6-astra', 20, '2026-09-17T04:02:00Z')]
+    return [first]
+  })
+  const service = h.make()
+  await service.tick()
+  h.setNow('2026-09-17T04:05:00Z')
+  const gate = h.armWrite((key) => key === 'metadata')
+  const tick = service.tick()
+  await gate.entered
+  // 模拟写 metadata 前退出：存储里新日文件已经写好，metadata 还是旧的
+  const crashed = new Map([...h.map].map(([key, value]) => [key, structuredClone(value)]))
+  expect(crashed.get('2026-09-17').sources.codex.records.map((record) => record.input)).toEqual([10, 20])
+  expect(crashed.get('metadata').dataCutoff).toBe('2026-09-17T04:00:00.000Z')
+  gate.release()
+  await tick
+
+  const h2 = harness({ now: '2026-09-17T04:06:00Z', entries: crashed })
+  h2.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const first = rec('gpt-6-astra', 10, '2026-09-17T03:00:00Z')
+    return [first, rec('gpt-6-astra', 20, '2026-09-17T04:02:00Z')]
+  })
+  const scanGate = h2.scanFn.blockNext()
+  const restarted = h2.make()
+  const boot = restarted.bootstrap([])
+  await scanGate.started
+  try {
+    const calendar = await within(restarted.getCalendar({ month: '2026-09' }))
+    const range = await within(restarted.getRangeRecords('2026-09-17', '2026-09-18'))
+    const plan = await within(restarted.getPlanTokens('codex', { start: '2026-09-17', end: '2026-09-18' }))
+    expect(calendar.ok).toBe(true)
+    expect(range.ok).toBe(true)
+    expect(plan.ok).toBe(true)
+    // 同一份已发布快照：都截至 12:00、revision 1、只有 10
+    expect(calendar.value.total).toBe(10)
+    expect(calendar.value.generatedAt).toBe('2026-09-17T04:00:00.000Z')
+    expect(calendar.value.revision).toBe(1)
+    expect(calendar.value.days['2026-09-17'].total).toBe(10)
+    expect(calendar.value.days['2026-09-17'].generatedAt).toBe('2026-09-17T04:00:00.000Z')
+    expect(range.value.records.map((record) => record.input)).toEqual([10])
+    expect(range.value.cutoff).toBe('2026-09-17T04:00:00.000Z')
+    expect(range.value.revision).toBe(1)
+    expect(plan.value.records.map((record) => record.input)).toEqual([10])
+    expect(plan.value.cutoff).toBe('2026-09-17T04:00:00.000Z')
+    expect(plan.value.revision).toBe(1)
+  } finally {
+    scanGate.release()
+    await boot
+  }
+  const after = await restarted.getCalendar({ month: '2026-09' })
+  expect(after.total).toBe(30)
+  expect(after.generatedAt).toBe('2026-09-17T04:06:00.000Z')
+})
+
+it('P1 返工2 1-2①：队列任务失败时保留上一份已发布快照，不发布半写状态', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const first = rec('gpt-6-astra', 10, '2026-09-17T03:00:00Z')
+    if (end.getTime() >= Date.parse('2026-09-17T04:05:00Z'))
+      return [first, rec('gpt-6-astra', 20, '2026-09-17T04:02:00Z')]
+    return [first]
+  })
+  const service = h.make()
+  await service.tick()
+  const initial = await service.getCalendar({ month: '2026-09' })
+  expect(initial.total).toBe(10)
+  h.setNow('2026-09-17T04:05:00Z')
+  const originalWrite = h.storage.write.getMockImplementation()
+  let failed = false
+  h.storage.write.mockImplementation(async (key, value) => {
+    if (!failed && key === 'metadata') {
+      failed = true
+      throw Error('EIO')
+    }
+    return originalWrite(key, value)
+  })
+  await expect(service.tick()).rejects.toThrow('EIO')
+  expect(h.map.get('2026-09-17').sources.codex.records.map((record) => record.input)).toEqual([10, 20])
+  const calendar = await service.getCalendar({ month: '2026-09' })
+  const range = await service.getRangeRecords('2026-09-17', '2026-09-18')
+  const plan = await service.getPlanTokens('codex', { start: '2026-09-17', end: '2026-09-18' })
+  expect(calendar.total).toBe(10)
+  expect(calendar.generatedAt).toBe('2026-09-17T04:00:00.000Z')
+  expect(calendar.revision).toBe(initial.revision)
+  expect(range.records.map((record) => record.input)).toEqual([10])
+  expect(range.cutoff).toBe('2026-09-17T04:00:00.000Z')
+  expect(range.revision).toBe(initial.revision)
+  expect(plan.records.map((record) => record.input)).toEqual([10])
+  expect(plan.cutoff).toBe('2026-09-17T04:00:00.000Z')
+  expect(plan.revision).toBe(initial.revision)
+})
+
+it('P1 返工2 1-2②：跨日刷新进行中打开日历，进度回调只报计数不带半成品数据，最终快照一致', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const key = dayKey(start)
+    if (key === '2026-09-16') return [rec('gpt-6-astra', 5, start.getTime() + 3600000)]
+    const first = rec('gpt-6-astra', 10, '2026-09-17T03:00:00Z')
+    if (end.getTime() >= Date.parse('2026-09-17T04:05:00Z'))
+      return [first, rec('gpt-6-astra', 20, '2026-09-17T04:02:00Z')]
+    return [first]
+  })
+  const service = h.make({ earliestFn: async () => '2026-09-16' })
+  expect(await service.getEarliestDate()).toBe('2026-09-16')
+  await service.tick()
+  h.setNow('2026-09-17T04:05:00Z')
+  const gate = h.scanFn.blockNext()
+  const tick = service.tick()
+  await gate.started
+  const progress = vi.fn()
+  const calendarRequest = service.getCalendar({ month: '2026-09', taskId: 'cal' }, progress)
+  gate.release()
+  await tick
+  const result = await calendarRequest
+  expect(result.total).toBe(35)
+  expect(result.generatedAt).toBe('2026-09-17T04:05:00.000Z')
+  // 进行中只报计数（不带 data）；带 data 的进度只能是已发布完整快照
+  expect(progress.mock.calls.some(([event]) => event.data === undefined)).toBe(true)
+  for (const [event] of progress.mock.calls) {
+    if (event.data === undefined) continue
+    expect(event.data.total).toBe(35)
+    expect(event.data.generatedAt).toBe('2026-09-17T04:05:00.000Z')
+    expect(event.data.revision).toBe(result.revision)
+  }
+  const last = progress.mock.calls.at(-1)[0]
+  expect(last.data.total).toBe(35)
+})

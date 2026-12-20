@@ -106,12 +106,8 @@ export default function useUsageCalendarData(isActive = true) {
     mounted.current = true
     const unsubscribe = window.electronAPI.onUsageCalendarProgress?.((event) => {
       if (!mounted.current || event.taskId !== requestId.current) return
+      // 进度事件只更新进度；完整数据由请求返回的最终快照统一给出，不能把进行中的半成品当完整结果显示
       setProgress({ processedDays: event.processedDays, totalDays: event.totalDays })
-      if (event.data) {
-        const merged = { ...event.data, days: { ...cache.current[event.data.month]?.days, ...event.data.days } }
-        setData(merged)
-        setToday(merged.today)
-      }
     })
     const remove = window.electronAPI.onUsageStatisticsChanged?.(() => {
       dirty.current = true

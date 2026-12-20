@@ -65,8 +65,7 @@ function PlanCards({ catalog, revision, statsRevision, priceRevision, onChanged,
             revision={revision}
             statsRevision={statsRevision}
             priceRevision={priceRevision}
-            monthUsage={monthUsage.data}
-            monthLoading={monthUsage.loading}
+            monthUsage={monthUsage}
             onPriceSaved={onPriceSaved}
             onSave={(settings, id) => card.onSave(settings, id)}
           />
