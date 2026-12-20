@@ -82,17 +82,36 @@ async function resolveCrewdeckDshRoots(deps = {}) {
 async function crewdeckDshStatus(deps = {}) {
   const roots = await resolveCrewdeckDshRoots(deps)
   const fsPromises = deps.fsPromises || fs
+  let present = false
+  // 要检查全部根目录：前面的目录可读不能掩盖后面根的 EACCES/权限错误
   for (const root of roots) {
     try {
       const info = await fsPromises.stat(root)
       if (!info.isDirectory()) throw Error('SOURCE_NOT_DIRECTORY')
-      return 'present'
+      present = true
     } catch (error) {
       if (isMissingPathError(error)) continue
       throw error
     }
   }
-  return 'missing'
+  return present ? 'present' : 'missing'
+}
+
+/** @param {object} deps @returns {(target: string) => Promise<boolean>} 只把 ENOENT/ENOTDIR 当不存在的严格存在检查 */
+function strictPathExists(deps = {}) {
+  const fsPromises = deps.fsPromises || fs
+  const access = typeof fsPromises.access === 'function'
+    ? (target) => fsPromises.access(target)
+    : (target) => fs.access(target)
+  return async (target) => {
+    try {
+      await access(target)
+      return true
+    } catch (error) {
+      if (isMissingPathError(error)) return false
+      throw error
+    }
+  }
 }
 
 /**
@@ -110,6 +129,7 @@ async function scanCrewdeckDshLogs(start, end, deps = {}) {
     ...optionsOf(deps),
     dshRoots: roots,
     strictScan: deps.strictScan === true,
+    pathExistsFn: strictPathExists(deps),
   })
 }
 
@@ -121,7 +141,60 @@ async function scanCrewdeckDshLogs(start, end, deps = {}) {
 async function findEarliestCrewdeckDshDate(deps = {}) {
   const roots = await resolveCrewdeckDshRoots(deps)
   if (roots.length === 0) return null
-  return findEarliestDshDate(roots, { ...deps, platform: deps.platform })
+  let earliest = null
+  // 按根分别探测：某个根 EACCES/枚举失败不能丢掉其它根已经探到的最早日
+  for (const root of roots) {
+    try {
+      const value = await findEarliestDshDate(root, { ...deps, platform: deps.platform })
+      if (typeof value === 'string' && value && (!earliest || value < earliest)) earliest = value
+    } catch {
+      // 单个根不可读只跳过该根
+    }
+  }
+  return earliest
+}
+
+/**
+ * 失败提示用的实际失败根目录（同步判断，供 sourceRootPath 使用）。
+ * @param {object} [deps] - 依赖注入
+ * @returns {string} 实际失败或存在的根目录，否则退回 Crewdeck 目录
+ */
+function failingCrewdeckDshRoot(deps = {}) {
+  const fsSync = require('node:fs')
+  const options = optionsOf(deps)
+  const platform = deps.platform || process.platform
+  const syncKey = (dir) => {
+    try {
+      return pathKey(fsSync.realpathSync(dir), { platform })
+    } catch {
+      return pathKey(dir, { platform })
+    }
+  }
+  const mainRoot = dshDefaultSessionsDir(options)
+  const crewRoot = crewdeckDshSessionsDir(options)
+  const envRoot = dshHomeSessionsDir(options)
+  const roots = []
+  const seen = new Set([syncKey(mainRoot)])
+  for (const root of [crewRoot, envRoot]) {
+    if (!root) continue
+    const key = syncKey(root)
+    if (seen.has(key)) continue
+    seen.add(key)
+    roots.push(root)
+  }
+  if (roots.length === 0) return crewRoot
+  let existing = null
+  for (const root of roots) {
+    try {
+      const info = fsSync.statSync(root)
+      if (!info.isDirectory()) return root
+      if (!existing) existing = root
+    } catch (error) {
+      if (isMissingPathError(error)) continue
+      return root
+    }
+  }
+  return existing || roots[0] || crewRoot
 }
 
 /**
@@ -190,6 +263,7 @@ async function findEarliestCrewdeckClaudeDate(deps = {}) {
 
 module.exports = {
   resolveCrewdeckDshRoots,
+  failingCrewdeckDshRoot,
   resolveCrewdeckClaudeRoot,
   crewdeckDshStatus,
   scanCrewdeckDshLogs,

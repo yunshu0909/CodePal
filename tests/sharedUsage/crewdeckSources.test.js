@@ -395,3 +395,106 @@ it('$DSH_HOME 等于 ~/.dsh：主来源与 crewdeck-dsh 不重复读', async () 
   const entry = entries.get('2026-12-17')
   expect(entry.sources['crewdeck-dsh']?.status || 'missing').toBe('missing')
 })
+it('Crewdeck dsh 可读但 $DSH_HOME 父目录 EACCES：整个 crewdeck-dsh 标 failed，不封账成 ready，恢复后可重试', async () => {
+  const home = tempDir('crewdeck-dsh-eacces-env-')
+  const envHome = tempDir('crewdeck-dsh-eacces-parent-')
+  const timeMs = Date.parse('2026-12-17T10:00:00+08:00')
+  writeDshLog(path.join(home, '.dsh', 'sessions'), { folder: 'session-old', id: 'old', input: 100, timeMs })
+  writeDshLog(crewdeckDshRoot(home), { folder: 'session-crew', id: 'crew', input: 40, timeMs })
+  const envRoot = path.join(envHome, 'sessions')
+  writeDshLog(envRoot, { folder: 'session-env', id: 'env', input: 90, timeMs })
+
+  const entries = new Map()
+  const service = createSharedUsageStatistics({
+    homeDir: home,
+    env: { DSH_HOME: envHome },
+    platform: 'darwin',
+    storage: memoryStorage(entries),
+    nowFn: () => new Date('2026-12-18T04:00:00.000Z'),
+    legacyReadFn: async () => null,
+  })
+
+  fs.chmodSync(envHome, 0o000)
+  try {
+    const calendar = await service.getCalendar({ month: '2026-12' })
+    const day = calendar.days['2026-12-17']
+    expect(day.status).toBe('ready')
+    expect(day.sources.dsh.total).toBe(100)
+    expect(day.failedSources).toEqual([
+      { id: 'dsh', code: 'EACCES', path: envRoot },
+    ])
+    expect(entries.get('2026-12-17').sources['crewdeck-dsh'].status).toBe('failed')
+    expect(entries.get('2026-12-17').sources['crewdeck-dsh'].complete).toBe(false)
+  } finally {
+    fs.chmodSync(envHome, 0o700)
+  }
+
+  const retried = await service.getCalendar({ month: '2026-12', retryDate: '2026-12-17' })
+  expect(retried.days['2026-12-17'].sources.dsh.total).toBe(230)
+  expect(retried.days['2026-12-17'].failedSources).toEqual([])
+})
+
+it('Crewdeck dsh 目录不存在且 $DSH_HOME/sessions 不可读：失败路径显示实际失败的 $DSH_HOME 目录', async () => {
+  const home = tempDir('crewdeck-dsh-env-only-')
+  const envHome = tempDir('crewdeck-dsh-env-readfail-')
+  const timeMs = Date.parse('2026-12-17T10:00:00+08:00')
+  writeDshLog(path.join(home, '.dsh', 'sessions'), { folder: 'session-old', id: 'old', input: 70, timeMs })
+  const envRoot = path.join(envHome, 'sessions')
+  writeDshLog(envRoot, { folder: 'session-env', id: 'env', input: 90, timeMs })
+
+  const entries = new Map()
+  const service = createSharedUsageStatistics({
+    homeDir: home,
+    env: { DSH_HOME: envHome },
+    platform: 'darwin',
+    storage: memoryStorage(entries),
+    nowFn: () => new Date('2026-12-18T04:00:00.000Z'),
+    legacyReadFn: async () => null,
+  })
+
+  fs.chmodSync(envRoot, 0o000)
+  try {
+    const calendar = await service.getCalendar({ month: '2026-12' })
+    const day = calendar.days['2026-12-17']
+    expect(day.sources.dsh.total).toBe(70)
+    expect(day.failedSources).toEqual([
+      { id: 'dsh', code: 'DSH_LOG_ENUMERATION_FAILED', path: envRoot },
+    ])
+  } finally {
+    fs.chmodSync(envRoot, 0o700)
+  }
+})
+
+it('最早日按根分别探测：$DSH_HOME 父目录 EACCES 不让 Crewdeck dsh 的有效最早日抛错或被推后', async () => {
+  const home = tempDir('crewdeck-dsh-earliest-eacces-')
+  const envHome = tempDir('crewdeck-dsh-earliest-env-')
+  const timeMs = Date.parse('2026-12-17T10:00:00+08:00')
+  writeDshLog(crewdeckDshRoot(home), { folder: 'session-crew', id: 'crew', input: 40, timeMs })
+  writeDshLog(path.join(envHome, 'sessions'), { folder: 'session-env', id: 'env', input: 90, timeMs })
+
+  const { findEarliestCrewdeckDshDate } = require('../../electron/services/usageLogScan/crewdeck')
+  const entries = new Map()
+  const service = createSharedUsageStatistics({
+    homeDir: home,
+    env: { DSH_HOME: envHome },
+    platform: 'darwin',
+    storage: memoryStorage(entries),
+    nowFn: () => new Date('2026-12-18T04:00:00.000Z'),
+    legacyReadFn: async () => null,
+  })
+
+  fs.chmodSync(envHome, 0o000)
+  try {
+    await expect(findEarliestCrewdeckDshDate({
+      homeDir: home,
+      env: { DSH_HOME: envHome },
+      platform: 'darwin',
+      strictScan: true,
+    })).resolves.toBe('2026-12-17')
+
+    const calendar = await service.getCalendar({ month: '2026-12' })
+    expect(calendar.earliestDate).toBe('2026-12-17')
+  } finally {
+    fs.chmodSync(envHome, 0o700)
+  }
+})

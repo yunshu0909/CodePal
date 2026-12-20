@@ -29,6 +29,7 @@ const { agyRoots } = require('./usageLogScan/agy')
 const { zcodeRoots } = require('./usageLogScan/zcode')
 const { kimiRoots } = require('./usageLogScan/kimi')
 const { minimaxRoots } = require('./usageLogScan/minimax')
+const { failingCrewdeckDshRoot } = require('./usageLogScan/crewdeck')
 const { backgroundProjectsDir } = require('../platform/modelPaths')
 const {
   claudeProjectsDir,
@@ -83,7 +84,7 @@ function sourceRootPath(id, { homeDir, env, platform }) {
     case 'claude': return claudeProjectsDir(options)
     case 'codex': return codexSessionsDir(options)
     case 'dsh': return path.join(homeDir, '.dsh', 'sessions')
-    case 'crewdeck-dsh': return crewdeckDshSessionsDir(options)
+    case 'crewdeck-dsh': return failingCrewdeckDshRoot(options)
     case 'crewdeck-claude': return crewdeckClaudeProjectsDir(options)
     case 'agy': return agyRoots(options)[0]
     case 'zcode': return zcodeRoots(options)[0]
