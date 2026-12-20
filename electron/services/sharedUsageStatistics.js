@@ -9,9 +9,6 @@ const path = require('node:path')
 const os = require('node:os')
 const { randomUUID } = require('node:crypto')
 const {
-  scanClaudeLogs,
-  scanCodexLogs,
-  scanDshLogs,
   aggregateByModel,
   aggregateByProject,
   findEarliestLogDate,
@@ -27,12 +24,13 @@ const {
 const { createBackgroundUsageService } = require('./backgroundUsageService')
 const { createLogScanWindowContext } = require('../logScanner')
 const { createExtraSourceAdapters } = require('./usageSources')
+const { createUsageSourceScanner } = require('./usageSourceScan')
 const { agyRoots } = require('./usageLogScan/agy')
 const { zcodeRoots } = require('./usageLogScan/zcode')
 const { kimiRoots } = require('./usageLogScan/kimi')
 const { minimaxRoots } = require('./usageLogScan/minimax')
 const { backgroundProjectsDir } = require('../platform/modelPaths')
-const { claudeProjectsDir, codexSessionsDir, effectiveEnv } = require('../platform/toolPaths')
+const { claudeProjectsDir, codexSessionsDir } = require('../platform/toolPaths')
 // 旧账（只有总数的旧版日缓存）覆盖的就是这三家；重建判断只比较它们（3.0.0 计划第 10 节第 3 条）
 const SOURCES = ['claude', 'codex', 'dsh'],
   FIELDS = ['input', 'output', 'cacheRead', 'cacheCreate']
@@ -130,22 +128,53 @@ function createStatisticsStorage(home = os.homedir()) {
   }
 }
 
-/** @param {object} deps Optional isolated storage/scanners/clock. @returns {object} Shared statistics authority. */
-function createSharedUsageStatistics({
-  homeDir = os.homedir(),
-  storage = createStatisticsStorage(homeDir),
-  scanFn,
-  sourceStatusFn,
-  earliestFn,
-  sourceEarliestFn,
-  legacyReadFn,
-  nowFn = () => new Date(),
-  env,
-  background = scanFn || sourceStatusFn ? null : createBackgroundUsageService({ homeDir, env }),
+/** 子进程扫描执行器；由 Electron 主进程启动时注入（单测/Node 默认不注入，走同进程扫描） */
+let usageScanIsolatedRunner = null
+
+/**
+ * 注入子进程扫描执行器（主进程启动时调用一次；传 null 撤销注入）
+ * @param {((request: object) => Promise<Array<object>>)|null} runner - 执行器
+ */
+function setUsageScanIsolatedRunner(runner) {
+  usageScanIsolatedRunner = typeof runner === 'function' ? runner : null
+}
+
+/** @param {object} options Optional isolated storage/scanners/clock. @returns {object} Shared statistics authority. */
+function createSharedUsageStatistics(options = {}) {
+  const {
+    homeDir = os.homedir(),
+    storage = createStatisticsStorage(homeDir),
+    scanFn,
+    sourceStatusFn,
+    earliestFn,
+    sourceEarliestFn,
+    legacyReadFn,
+    nowFn = () => new Date(),
+    env,
+  } = options
+  const injectedScan = Boolean(scanFn || sourceStatusFn)
+  const background =
+    options.background !== undefined
+      ? options.background
+      : injectedScan
+        ? null
+        : createBackgroundUsageService({ homeDir, env })
   // 新来源（agy / ZCode / Kimi Code / MiniMax Code）；注入了主扫描器的测试默认不带，要测就显式传
-  extraSources = scanFn || sourceStatusFn ? {} : createExtraSourceAdapters({ homeDir, env }),
-} = {}) {
-  const toolEnv = effectiveEnv({ homeDir, env })
+  const extraSources =
+    options.extraSources !== undefined
+      ? options.extraSources
+      : injectedScan
+        ? {}
+        : createExtraSourceAdapters({ homeDir, env })
+  const backgroundDefault = options.background === undefined && !injectedScan
+  const extraSourcesDefault = options.extraSources === undefined && !injectedScan
+  const hasOwnScanExecutor = Object.prototype.hasOwnProperty.call(options, 'scanExecutor')
+  const resolveScanExecutor = () => {
+    if (hasOwnScanExecutor) return typeof options.scanExecutor === 'function' ? options.scanExecutor : null
+    return typeof usageScanIsolatedRunner === 'function' ? usageScanIsolatedRunner : null
+  }
+  const defaultScanner = createUsageSourceScanner({ homeDir, env, background, extraSources })
+  const toolEnv = defaultScanner.toolEnv
   // Injected primary scanners stay isolated unless their test explicitly supplies a background adapter.
   const extraIds = Object.keys(extraSources || {})
   const sourceIds = [...SOURCES, ...(background ? ['codepal'] : []), ...extraIds]
@@ -166,16 +195,29 @@ function createSharedUsageStatistics({
     ticking = null,
     lastRunAt = null,
     scans = 0
+  // 只有 Electron 主进程注入了执行器才走子进程；测试/Node 默认走同进程扫描
+  const runWithIsolatedScan = (id, start, end, scanOptions, inProcess) => {
+    // DSH 已有独立的 utilityProcess 隔离（setDshIsolatedRunner），保持原样
+    if (id === 'dsh') return inProcess()
+    const executor = resolveScanExecutor()
+    if (typeof executor !== 'function') return inProcess()
+    return executor({
+      source: id,
+      start: new Date(start),
+      end: new Date(end),
+      homeDir,
+      env: toolEnv,
+      strictScan: true,
+      windowKey: scanOptions?.windowKey ?? null,
+      windowStart: scanOptions?.windowStart ? new Date(scanOptions.windowStart) : null,
+    })
+  }
   const primaryScan =
     scanFn ||
-    ((id, start, end, options) =>
-      ({ claude: scanClaudeLogs, codex: scanCodexLogs, dsh: scanDshLogs })[id](start, end, {
-        ...options,
-        homeDir,
-        env: toolEnv,
-        strictScan: true,
-        pathExistsFn: async () => true,
-      }))
+    ((id, start, end, scanOptions = {}) =>
+      runWithIsolatedScan(id, start, end, scanOptions, () =>
+        defaultScanner.scanSource(id, start, end, scanOptions)
+      ))
   const primaryStatus =
     sourceStatusFn ||
     (async (id) => {
@@ -189,12 +231,17 @@ function createSharedUsageStatistics({
         throw e
       }
     })
-  const scan = (id, start, end, options) =>
-    id === 'codepal'
-      ? background.scan(start, end, options)
-      : extraSources[id]
-        ? extraSources[id].scan(start, end, options)
-        : primaryScan(id, start, end, options)
+  const scan = (id, start, end, options = {}) => {
+    if (id === 'codepal') {
+      const run = () => background.scan(start, end, options)
+      return backgroundDefault ? runWithIsolatedScan(id, start, end, options, run) : run()
+    }
+    if (extraSources && extraSources[id]) {
+      const run = () => extraSources[id].scan(start, end, options)
+      return extraSourcesDefault ? runWithIsolatedScan(id, start, end, options, run) : run()
+    }
+    return primaryScan(id, start, end, options)
+  }
   const status = (id) => id === 'codepal' ? background.status() : extraSources[id] ? extraSources[id].status() : primaryStatus(id)
   const legacyRead =
     legacyReadFn ||
@@ -495,7 +542,7 @@ function createSharedUsageStatistics({
     }
     return true
   }
-  async function fillDay(key, cutoff, context, { force = false, retry = false } = {}) {
+  async function fillDay(key, cutoff, context, { force = false, retry = false, windowKey = null, windowStart = null } = {}) {
     const old = await loadDay(key)
     const supplement = supplementOf(old, key)
     if (!needsFill(key, { force, retry, supplement })) return false
@@ -511,7 +558,14 @@ function createSharedUsageStatistics({
         const exists = await status(id)
         if (exists !== 'missing') scans++
         const raw =
-          exists === 'missing' ? [] : await scan(id, midnight(key), end, { windowContext: context, strictScan: true })
+          exists === 'missing'
+            ? []
+            : await scan(id, midnight(key), end, {
+                windowContext: context,
+                strictScan: true,
+                windowKey,
+                windowStart,
+              })
         if (!Array.isArray(raw)) throw Error('INVALID_SCAN_RESULT')
         const records = raw
           .filter(
@@ -589,12 +643,30 @@ function createSharedUsageStatistics({
     await initialize()
     const cutoff = new Date(options.cutoff || dataCutoff || nowFn()),
       keys = dates(start, end, cutoff),
-      context = createLogScanWindowContext(midnight(start))
+      windowStart = midnight(start),
+      context = createLogScanWindowContext(windowStart),
+      windowKey = randomUUID()
     let changed = false
-    for (const key of keys)
-      changed =
-        (await fillDay(key, cutoff, context, { force: options.force === true, retry: options.retry === true })) ||
-        changed
+    try {
+      for (const key of keys)
+        changed =
+          (await fillDay(key, cutoff, context, {
+            force: options.force === true,
+            retry: options.retry === true,
+            windowKey,
+            windowStart,
+          })) || changed
+    } finally {
+      // 子进程里同一窗口上下文用完即释放（子进程没启动过时不 fork）
+      const executor = resolveScanExecutor()
+      if (typeof executor?.releaseWindow === 'function') {
+        try {
+          executor.releaseWindow(windowKey)
+        } catch {
+          // 子进程已退出，无需释放
+        }
+      }
+    }
     if (changed) {
       revision++
       if (!dataCutoff) dataCutoff = cutoff.toISOString()
@@ -903,4 +975,13 @@ function createSharedUsageStatistics({
     },
   }
 }
-module.exports = { createSharedUsageStatistics, createStatisticsStorage, SCHEMA, SEMANTICS, SOURCES, dayKey, nextDay }
+module.exports = {
+  createSharedUsageStatistics,
+  createStatisticsStorage,
+  setUsageScanIsolatedRunner,
+  SCHEMA,
+  SEMANTICS,
+  SOURCES,
+  dayKey,
+  nextDay,
+}

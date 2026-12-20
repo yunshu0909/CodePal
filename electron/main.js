@@ -45,11 +45,12 @@ const { registerAppUpdateHandlers } = require('./handlers/registerAppUpdateHandl
 const { registerUsageAggregationHandlers } = require('./handlers/registerUsageAggregationHandlers')
 const { setDshIsolatedRunner } = require('./services/usageLogScanService')
 const { createDshWorkerRunner } = require('./services/dshUsageWorkerClient')
+const { createSharedUsageStatistics, setUsageScanIsolatedRunner } = require('./services/sharedUsageStatistics')
+const { createUsageScanWorkerRunner } = require('./services/usageScanWorkerClient')
 const { registerPricingRegistryHandlers } = require('./handlers/registerPricingRegistryHandlers')
 const { registerPlanHandlers, isReservedPlanKey } = require('./ipc/registerPlanHandlers')
 const { createPlanStoreService } = require('./services/plan/planStoreService')
 const { createPlanDailySummaryService, createPlanEarliest } = require('./services/plan/planDailySummaryService')
-const { createSharedUsageStatistics } = require('./services/sharedUsageStatistics')
 const { createUsageStatisticsScheduler } = require('./services/usageStatisticsScheduler')
 const { configureSharedStatistics } = require('./services/dailySummaryService')
 const { createPlanUsageQuery, createUnassignedQuery, getEffectivePricing } = require('./services/plan/planUsageService')
@@ -240,6 +241,7 @@ app.on('window-all-closed', () => {
 const shutdownRegistry = createShutdownRegistry({ timeoutMs: 3000 })
 shutdownRegistry.register('usage-scheduler', () => usageScheduler.stop())
 shutdownRegistry.register('dsh-worker', () => dshRunner.dispose())
+shutdownRegistry.register('usage-scan-worker', () => usageScanRunner.dispose())
 // 正在写的 Codex 配置（上面那次一次性清理）要等写完，不能写到一半被中断
 shutdownRegistry.register('codex-config-writes', () => drainConfigQueue())
 
@@ -310,6 +312,11 @@ ipcMain.handle('delete-store', (event, key) => {
 // 隔离后子进程崩溃不影响主进程，只降级为本次窗口没有 DSH 数据。
 const dshRunner = createDshWorkerRunner({ homeDir: os.homedir() })
 setDshIsolatedRunner(dshRunner)
+
+// Claude / Codex / agy / ZCode / Kimi / MiniMax 与 CodePal 后台日志扫描放到独立进程：
+// 主进程不再被大文件同步解析卡住；子进程失败/超时/崩溃会 reject，由统计层记成该来源该天 failed。
+const usageScanRunner = createUsageScanWorkerRunner({ homeDir: os.homedir() })
+setUsageScanIsolatedRunner(usageScanRunner)
 
 registerUsageAggregationHandlers({
   ipcMain,
