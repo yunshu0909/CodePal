@@ -1,6 +1,6 @@
 {
   "name": "skill-manager",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "统计 AI 编程工具的 Token 用量和费用：Claude Code、Codex、agy、ZCode、Kimi Code、MiniMax Code、dsh",
   "main": "electron/main.js",
   "scripts": {
