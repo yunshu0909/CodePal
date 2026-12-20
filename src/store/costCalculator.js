@@ -20,6 +20,19 @@ import { normalizeModelKey as normalizeModelKeyShared, resolveCanonicalName } fr
 // 当前生效的 pricing（默认用 import 的，启动后可被 setPricingOverride 覆盖）
 let activePricing = pricingData;
 
+const RATE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite']
+const hasValidRates = (entry) =>
+  Boolean(entry) &&
+  RATE_FIELDS.every((field) => typeof entry[field] === 'number' && Number.isFinite(entry[field]) && entry[field] >= 0)
+const normalizedAliasesOf = (aliases) => {
+  const out = {}
+  for (const [alias, target] of Object.entries(aliases || {})) {
+    if (typeof target !== 'string' || !target.trim()) continue
+    out[normalizeModelKeyShared(alias)] = normalizeModelKeyShared(target.trim())
+  }
+  return out
+}
+
 /**
  * 用远程拉到的 pricing 覆盖本地 import 的默认值
  * 仅在 App 启动流程里被调用一次（从主进程 IPC 拉到后）
@@ -29,11 +42,29 @@ export function setPricingOverride(remotePricing) {
   if (!remotePricing || typeof remotePricing !== 'object') return;
   if (!remotePricing.models || typeof remotePricing.models !== 'object') return;
   // 远端注册表可能尚未包含新型号；缺项继续使用随包价格。
+  const mergedModels = { ...pricingData.models, ...remotePricing.models }
+  const aliases = { ...(pricingData.aliases || {}), ...(remotePricing.aliases || {}) }
+  const normalizedAliases = normalizedAliasesOf(aliases)
+  // 官方价：随包价 + 远端官方条目（不带 own）
+  const officialKeys = new Set()
+  for (const [key, entry] of Object.entries(mergedModels)) {
+    if (entry?.own !== true && hasValidRates(entry)) officialKeys.add(normalizeModelKeyShared(key))
+  }
+  const models = {}
+  for (const [key, entry] of Object.entries(mergedModels)) {
+    // 自填项（own）只在模型本身和别名目标都没有官方有效价时生效
+    if (entry?.own === true) {
+      const normalizedKey = normalizeModelKeyShared(key)
+      const targetKey = normalizedAliases[normalizedKey]
+      if (officialKeys.has(normalizedKey) || (targetKey && officialKeys.has(targetKey))) continue
+    }
+    models[key] = entry
+  }
   activePricing = {
     ...pricingData,
     ...remotePricing,
-    models: { ...pricingData.models, ...remotePricing.models },
-    aliases: { ...(pricingData.aliases || {}), ...(remotePricing.aliases || {}) },
+    models,
+    aliases,
   };
 }
 

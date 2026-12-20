@@ -48,3 +48,19 @@ it('D2 plan-catalog-payg 入参校验严格，返回清单，出错返回稳定�
  catalog.setPayg.mockRejectedValueOnce(Error('secret fixture value'))
  expect(await call('plan-catalog-payg',{source:'dsh',payg:true})).toEqual({success:false,error:'PLAN_CATALOG_PAYG_FAILED'})
 })
+
+
+it('1-6 plan-catalog-payg 超长 provider 不截断，整次拒绝且清单不变',async()=>{
+ const {createPlanCatalogService}=require('../../electron/services/plan/planCatalogService')
+ const data=new Map()
+ const store={get:k=>structuredClone(data.get(k)),set:async(k,v)=>data.set(k,structuredClone(v))}
+ const catalog=createPlanCatalogService({store})
+ const handlers={}
+ registerPlanHandlers({ipcMain:{handle:(n,f)=>{handlers[n]=f}},service:{catalog}})
+ const call=(name,p)=>handlers[name](null,p)
+ const long64='a'.repeat(64)
+ expect(await call('plan-catalog-payg',{source:'dsh',provider:long64,payg:true})).toMatchObject({success:true})
+ expect(await call('plan-catalog-payg',{source:'dsh',provider:long64+'!',payg:false})).toEqual({success:false,error:'PLAN_CATALOG_PAYG_FAILED'})
+ expect(await call('plan-catalog-payg',{source:'dsh',provider:long64+'!',payg:true})).toEqual({success:false,error:'PLAN_CATALOG_PAYG_FAILED'})
+ expect(catalog.list().payg).toEqual([{source:'dsh',provider:long64}])
+})

@@ -12,6 +12,8 @@ const { aggregatePlanCosts, getEffectivePricing } = require('./planUsageService'
 
 const DAY_MS = 86400000
 const LEGACY_COVERED = ['claude', 'codex', 'dsh']
+const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,31}$/
+const stableCode = (value) => (typeof value === 'string' && STABLE_CODE.test(value) ? value : 'UNKNOWN')
 
 /** @param {string} date YYYY-MM-DD @returns {string} 下一天 */
 const addDay = (date) => new Date(Date.parse(date + 'T00:00:00Z') + DAY_MS).toISOString().slice(0, 10)
@@ -43,13 +45,12 @@ function failedOf(range, relevant) {
   return ids.map((id) => {
     const detail = details.get(id) || {}
     const reason = reasons[id]
-    let code = 'UNKNOWN'
+    let code = stableCode(detail.code)
     let path = ''
-    if (typeof detail.code === 'string' && detail.code) code = detail.code
     if (typeof detail.path === 'string') path = detail.path
-    if (typeof reason === 'string' && reason) code = reason
+    if (typeof reason === 'string' && reason) code = stableCode(reason)
     else if (reason && typeof reason === 'object') {
-      if (typeof reason.code === 'string' && reason.code) code = reason.code
+      if (typeof reason.code === 'string' && reason.code) code = stableCode(reason.code)
       if (typeof reason.path === 'string') path = reason.path
     }
     return { id, code, path }
@@ -136,6 +137,13 @@ function createPlanHistory({ ledger, catalog, statistics, pricingFn = getEffecti
         multiplier = null
         breakevenDay = null
       }
+      // 这期还有日子没统计完：先返回待统计状态，三个数值置空，等下一轮统计后再算
+      const pending = range?.pending === true
+      if (pending) {
+        valueUSD = null
+        multiplier = null
+        breakevenDay = null
+      }
       result.push({
         id: cycle.id,
         start: cycle.start,
@@ -150,6 +158,7 @@ function createPlanHistory({ ledger, catalog, statistics, pricingFn = getEffecti
         missingModels: [...missing],
         failedSources,
         ...(unverifiable ? { unverifiable: true } : {}),
+        ...(pending ? { pending: true } : {}),
         exchangeRate,
       })
     }

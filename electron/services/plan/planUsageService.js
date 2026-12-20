@@ -14,6 +14,21 @@ const {
 
 const RATE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 const validRates = entry => entry && RATE_FIELDS.every(field => typeof entry[field] === 'number' && Number.isFinite(entry[field]) && entry[field] >= 0);
+const normalizeKey = name => String(name ?? '').toLowerCase().replace(/[\s.]+/g, '-');
+// 别名表键/目标都按归一化 key 查；返回别名目标对应的定价键
+const aliasTargetKey = (key, aliases) => {
+  if (!aliases || typeof aliases !== 'object') return null;
+  let target = aliases[key];
+  if (typeof target !== 'string' || !target.trim()) {
+    for (const [alias, value] of Object.entries(aliases)) {
+      if (normalizeKey(alias) === key && typeof value === 'string' && value.trim()) {
+        target = value;
+        break;
+      }
+    }
+  }
+  return typeof target === 'string' && target.trim() ? normalizeKey(target.trim()) : null;
+};
 const beijingDay = timestamp => {
   const time = new Date(timestamp).getTime();
   return Number.isFinite(time) ? new Date(time + 8 * 3600000).toISOString().slice(0, 10) : null;
@@ -44,11 +59,19 @@ function getEffectivePricing(packaged = pricingRegistrySpec.packaged || pricingR
   } : packaged;
   const snapshot = structuredClone(merged);
   snapshot.models = { ...snapshot.models };
-  for (const [key, rates] of Object.entries(overrides || {})) if (validRates(rates) && !validRates(snapshot.models[key])) snapshot.models[key] = {
-    ...(snapshot.models[key]?.displayName ? { displayName: snapshot.models[key].displayName } : {}),
-    ...Object.fromEntries(RATE_FIELDS.map(field => [field, rates[field]])),
-    own: true
-  };
+  for (const [rawKey, rates] of Object.entries(overrides || {})) {
+    if (!validRates(rates)) continue;
+    const key = normalizeKey(rawKey);
+    if (!key || (!snapshot.models[key]?.own && validRates(snapshot.models[key]))) continue;
+    // 官方已用别名指向有价模型：自填项不再覆盖别名（存储记录保留，不删）
+    const targetKey = aliasTargetKey(key, snapshot.aliases);
+    if (targetKey && !snapshot.models[targetKey]?.own && validRates(snapshot.models[targetKey])) continue;
+    snapshot.models[key] = {
+      ...(snapshot.models[key]?.displayName ? { displayName: snapshot.models[key].displayName } : {}),
+      ...Object.fromEntries(RATE_FIELDS.map(field => [field, rates[field]])),
+      own: true
+    };
+  }
   return snapshot;
 }
 const safeToken = n => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;

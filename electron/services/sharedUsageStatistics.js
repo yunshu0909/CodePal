@@ -36,6 +36,14 @@ const { claudeProjectsDir, codexSessionsDir, effectiveEnv } = require('../platfo
 // 旧账（只有总数的旧版日缓存）覆盖的就是这三家；重建判断只比较它们（3.0.0 计划第 10 节第 3 条）
 const SOURCES = ['claude', 'codex', 'dsh'],
   FIELDS = ['input', 'output', 'cacheRead', 'cacheCreate']
+// 失败原因只放行稳定错误码，异常文字一律 UNKNOWN（第 1 轮 1-8）
+const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,31}$/
+const stableCode = (value) => (typeof value === 'string' && STABLE_CODE.test(value) ? value : 'UNKNOWN')
+const failureReason = (error) => {
+  if (typeof error?.code === 'string' && STABLE_CODE.test(error.code)) return error.code
+  if (typeof error?.message === 'string' && STABLE_CODE.test(error.message)) return error.message
+  return 'UNKNOWN'
+}
 const SCHEMA = 1,
   SEMANTICS = `source-day-v1:daily-${DAILY_SUMMARY_SCHEMA_VERSION}`,
   DAY = 86400000,
@@ -395,16 +403,15 @@ function createSharedUsageStatistics({
   }
   const recordsOf = (entry, ids = sourceIds) =>
     ids.flatMap((id) => (entry.sources[id]?.status === 'ready' ? entry.sources[id].records : []))
-  const hasFailed = (entry) => sourceIds.some((id) => entry.sources[id]?.status === 'failed')
-  // 只有所有「有记录或该有记录」（非 missing）的来源都失败，整天才算 failed；部分失败仍返回读成功部分
-  const onlyFailed = (entry) => {
-    const active = sourceIds
-      .map((id) => entry.sources[id]?.status)
-      .filter((status) => status === 'ready' || status === 'failed')
-    return active.length > 0 && active.every((status) => status === 'failed')
-  }
+  const hasFailed = (entry) => sourceIds.some((id) => entry?.sources?.[id]?.status === 'failed')
+  const hasTokenUsage = (records) => (records || []).some((r) => FIELDS.some((f) => (r[f] || 0) > 0))
+  // 有可用数据 = 有效旧总数，或读成功且有用量的来源；有失败且没有可用数据才算整日失败（第 1 轮 1-2）
+  const hasUsableData = (entry) =>
+    (entry?.legacy?.summary?.total || 0) > 0 ||
+    sourceIds.some((id) => entry?.sources?.[id]?.status === 'ready' && hasTokenUsage(entry.sources[id].records))
+  const dayFailed = (entry) => hasFailed(entry) && !hasUsableData(entry)
   const failedReasonOf = (id, src) => ({
-    code: String(src?.reason || 'UNKNOWN').slice(0, 80),
+    code: stableCode(src?.reason),
     path: tildePath(sourceRootPath(id, { homeDir, env: toolEnv }), homeDir),
   })
   const failedSourceEntries = (entry) =>
@@ -443,7 +450,7 @@ function createSharedUsageStatistics({
   }
   function projectDay(entry) {
     const failedSources = failedSourceEntries(entry)
-    const status = onlyFailed(entry) ? 'failed' : 'ready'
+    const status = dayFailed(entry) ? 'failed' : 'ready'
     const summary = summaryOf(entry)
     // 按工具分的 Token（用量页「按工具」看）；只有旧总数的日子，旧总数单列一项（不带 models）
     const sources = {}
@@ -516,8 +523,8 @@ function createSharedUsageStatistics({
           complete: end.getTime() === midnight(nextDay(key)).getTime(),
         }
       } catch (error) {
-        // 记下失败原因（错误码优先），排查时能区分权限、格式、超时等
-        const reason = String(error?.code || error?.message || 'UNKNOWN').slice(0, 80)
+        // 记下稳定的失败错误码（不存异常文字/路径），排查时能区分权限、格式、超时等
+        const reason = failureReason(error)
         const previous = old?.sources[id]?.status === 'ready' ? old.sources[id] : old?.sources[id]?.lastSuccess
         sources[id] = {
           status: 'failed',
@@ -762,11 +769,14 @@ function createSharedUsageStatistics({
       const legacy = await legacyRead(key)
       return legacy ? { ...legacy, calendarSourceChecked: false } : null
     }
-    if (onlyFailed(entry)) {
+    // 旧日入口也登记 demand，失败来源交给下一次 tick 重试（第 1 轮 1-3）
+    demand.set(key, nowFn().getTime())
+    if (dayFailed(entry)) {
       if (ensure) throw Error('SOURCE_FAILED')
       return null
     }
-    return { ...summaryOf(entry), calendarSourceChecked: !entry.legacy }
+    // 部分失败的结果不算已完整核验
+    return { ...summaryOf(entry), calendarSourceChecked: !entry.legacy && !hasFailed(entry) }
   }
 
   /** @returns {Promise<object>} Legacy today's view inputs from the same published source snapshot. */
@@ -777,7 +787,7 @@ function createSharedUsageStatistics({
     if (cutoff <= midnight(today)) throw Error('STATISTICS_PENDING')
     await ensureRange(today, nextDay(today), { cutoff })
     const entry = days.get(today)
-    if (onlyFailed(entry)) throw Error('SOURCE_FAILED')
+    if (dayFailed(entry)) throw Error('SOURCE_FAILED')
     if (entry.legacy)
       return {
         ...mergeDailySummaries([summaryOf(entry)]),

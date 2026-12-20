@@ -158,7 +158,7 @@ function routeRecord(record, plans, payg) {
   if (winners.length === 1) return { planId: winners[0], status: 'plan', channel }
   if (winners.length > 1) return { planId: null, status: 'ambiguous', channel, reason: 'tie' }
   // 分不清的：没人点名就进待确认，不计入按量合计（1-5）
-  if (EXPLICIT_ONLY_SOURCES.has(channel.source) && channel.provider !== 'anthropic')
+  if (EXPLICIT_ONLY_SOURCES.has(channel.source))
     return { planId: null, status: 'ambiguous', channel, reason: 'explicit-only' }
   if (channel.inferred && NEEDS_PROVIDER_SOURCES.has(channel.source))
     return { planId: null, status: 'ambiguous', channel, reason: 'needs-provider' }

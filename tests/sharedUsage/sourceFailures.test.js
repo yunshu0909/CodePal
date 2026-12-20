@@ -205,3 +205,115 @@ it('U-05 各补充来源失败时路径取各自 Roots 第一个；codepal 取�
     minimax: '~/.minimax/v2/sqlite/runtime-state.sqlite',
   })
 })
+
+it('1-2 有效旧总数加补充来源失败仍为 ready，保留旧总数、不抛 SOURCE_FAILED', async () => {
+  const legacy = {
+    version: 6,
+    date: '2026-09-16',
+    models: { 'gpt-6-astra': { input: 100, output: 0, cacheRead: 0, cacheCreate: 0, total: 100 } },
+    projects: { demo: { value: 100 } },
+    summary: { total: 100, input: 100, output: 0, cache: 0 },
+    generatedAt: '2026-09-16T16:00:00Z',
+  }
+  const d = fixture({
+    earliestFn: async () => '2026-09-16',
+    nowFn: () => new Date('2026-09-16T04:00:00Z'),
+    sourceStatusFn: async () => 'missing',
+    legacyReadFn: async (key) => (key === '2026-09-16' ? structuredClone(legacy) : null),
+    extraSources: {
+      agy: {
+        status: vi.fn(async () => 'present'),
+        scan: vi.fn(async () => { throw Object.assign(Error('permission denied'), { code: 'EACCES' }) }),
+        earliest: vi.fn(async () => '2026-09-16'),
+      },
+    },
+  })
+  const calendar = await d.service.getCalendar({ month: '2026-09' })
+  const day = calendar.days['2026-09-16']
+  expect(day.status).toBe('ready')
+  expect(day.legacy).toBe(true)
+  expect(day.total).toBe(100)
+  expect(day.failedSources).toEqual([{ id: 'agy', code: 'EACCES', path: '~/.gemini/antigravity-cli/brain' }])
+  expect(calendar.total).toBe(100)
+  expect(calendar.failedDays).toBe(0)
+  expect(calendar.complete).toBe(true)
+  const legacyRead = await d.service.readLegacyDay('2026-09-16', { ensure: true })
+  expect(legacyRead.summary.total).toBe(100)
+  expect(legacyRead.calendarSourceChecked).toBe(false)
+})
+
+it('1-2 可读但无记录 + 有用量来源失败且无旧总数：整日 failed，今天聚合报 SOURCE_FAILED', async () => {
+  const d = fixture({
+    sourceStatusFn: async (id) => (id === 'dsh' ? 'missing' : 'present'),
+    scanFn: vi.fn(async (id) => {
+      if (id === 'codex') throw Object.assign(Error('permission denied'), { code: 'EACCES' })
+      return []
+    }),
+  })
+  const calendar = await d.service.getCalendar({ month: '2026-09' })
+  const day = calendar.days['2026-09-17']
+  expect(day.status).toBe('failed')
+  expect(day.total).toBe(0)
+  expect(day.models).toEqual({})
+  expect(day.failedSources).toEqual([{ id: 'codex', code: 'EACCES', path: '~/.codex/sessions' }])
+  expect(calendar.failedDays).toBe(1)
+  expect(calendar.complete).toBe(false)
+  await expect(d.service.readLegacyDay('2026-09-17', { ensure: true })).rejects.toThrow('SOURCE_FAILED')
+  await expect(d.service.getTodayAggregates()).rejects.toThrow('SOURCE_FAILED')
+})
+
+it('1-3 单独 readLegacyDay 也登记失败来源重试；恢复后 tick 只重扫失败来源并恢复；部分结果不标已核验', async () => {
+  let deny = true
+  const d = fixture({
+    earliestFn: async () => '2026-12-19',
+    nowFn: () => new Date('2026-12-20T04:00:00Z'),
+    sourceStatusFn: async (id) => (id === 'dsh' ? 'missing' : 'present'),
+    scanFn: vi.fn(async (id, start) => {
+      if (id === 'codex') {
+        if (deny) throw Object.assign(Error('permission denied'), { code: 'EACCES' })
+        return [rec('gpt-6-astra', 100, new Date(start).toISOString())]
+      }
+      if (id === 'claude') return [rec('claude-opus-5', 10, new Date(start).toISOString())]
+      return []
+    }),
+  })
+  const firstRead = await d.service.readLegacyDay('2026-12-19', { ensure: true })
+  expect(firstRead.summary.total).toBe(19)
+  expect(firstRead.calendarSourceChecked).toBe(false)
+  d.scanFn.mockClear()
+  deny = false
+  await d.service.tick()
+  await d.service.tick()
+  const dec19Start = '2026-12-18T16:00:00.000Z'
+  const dec19ScannedIds = d.scanFn.mock.calls
+    .filter(([, start]) => new Date(start).toISOString() === dec19Start)
+    .map(([id]) => id)
+  expect(dec19ScannedIds).toEqual(['codex'])
+  const recovered = await d.service.readLegacyDay('2026-12-19', { ensure: true })
+  expect(recovered.summary.total).toBe(128)
+  expect(recovered.calendarSourceChecked).toBe(true)
+})
+
+it('1-8 异常文字不进入失败原因：只放行稳定错误码，其余 UNKNOWN；路径只由来源目录生成', async () => {
+  const d = fixture({
+    scanFn: vi.fn(async (id) => {
+      if (id === 'dsh') throw Error('EACCES: 读取失败 /home/tester/.dsh/sessions/secret-project/file.jsonl')
+      if (id === 'codex') throw Error('SOURCE_NOT_DIRECTORY')
+      return [rec('claude-opus-5', 10)]
+    }),
+  })
+  const calendar = await d.service.getCalendar({ month: '2026-09' })
+  const day = calendar.days['2026-09-17']
+  expect(day.status).toBe('ready')
+  expect(day.failedSources).toEqual([
+    { id: 'codex', code: 'SOURCE_NOT_DIRECTORY', path: '~/.codex/sessions' },
+    { id: 'dsh', code: 'UNKNOWN', path: '~/.dsh/sessions' },
+  ])
+  const range = await d.service.getRangeRecords('2026-09-17', '2026-09-18')
+  expect(range.failedReasons).toEqual({
+    codex: { code: 'SOURCE_NOT_DIRECTORY', path: '~/.codex/sessions' },
+    dsh: { code: 'UNKNOWN', path: '~/.dsh/sessions' },
+  })
+  expect(JSON.stringify(day.failedSources)).not.toContain('secret-project')
+  expect(JSON.stringify(range.failedReasons)).not.toContain('secret-project')
+})

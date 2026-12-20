@@ -4,7 +4,7 @@ import { it, expect } from 'vitest'
 import { createRequire } from 'node:module'
 import pricing from '../../src/config/pricing.json'
 import { normalizeModelKey } from '../../electron/services/modelAlias.mjs'
-import { calculateCosts } from '../../src/store/costCalculator.js'
+import { calculateCosts, setPricingOverride } from '../../src/store/costCalculator.js'
 
 const require = createRequire(import.meta.url)
 const { HARDCODED_PRICING_FALLBACK: fallback, validatePricing } = require('../../electron/services/registries/pricingRegistry')
@@ -112,4 +112,33 @@ it('P-04 自填价匹配走与模型聚合相同的归一化 key', () => {
   overrides.set('GPT-7.5 Nova', price(6))
   const snapshot = getEffectivePricing(base({}), undefined, overrides.list())
   expect(snapshot.models[normalizeModelKey('GPT-7.5 Nova')]).toMatchObject({ input: 6, own: true })
+})
+
+it('1-4 别名目标已有官方价时跳过自填价（存储不删）；用量页与订阅页同一笔 100 万输入算出同样的官方价', async () => {
+  const official = price(0.148692, { output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 })
+  const packaged = base({ 'deepseek-v4-1-flash': official }, { aliases: { 'deepseek-flash': 'deepseek-v4.1-flash' } })
+  const data = {}
+  const store = { get: (k) => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v) } }
+  const overrides = createPlanPriceOverrideService({ store })
+  overrides.set('deepseek-flash', price(9))
+  const snapshot = getEffectivePricing(packaged, undefined, overrides.list())
+  expect(snapshot.models['deepseek-flash']).toBeUndefined()
+  expect(snapshot.models['deepseek-v4-1-flash']).toMatchObject({ input: 0.148692 })
+  expect(snapshot.models['deepseek-v4-1-flash'].own).toBeUndefined()
+  expect(overrides.list()['deepseek-flash'].input).toBe(9)
+
+  const record = { timestamp: '2026-12-20T04:00:00Z', model: 'deepseek-flash', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0, source: 'dsh' }
+  const subscription = await aggregatePlanCosts('p-any', [record], snapshot, { routed: true })
+  expect(subscription.total).toBeCloseTo(0.148692, 9)
+
+  setPricingOverride(snapshot)
+  const usage = calculateCosts([{ name: 'deepseek-flash', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 }])
+  expect(usage.modelCosts.get('deepseek-flash')).toBeCloseTo(0.148692, 9)
+  expect(usage.totalCost).toBeCloseTo(subscription.total, 12)
+
+  // 渲染层自己合并到一个别名键上的自填项（own）时也按同一规则跳过
+  setPricingOverride({ models: { 'deepseek-flash': { ...price(9), own: true } }, aliases: {} })
+  const defensive = calculateCosts([{ name: 'deepseek-flash', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 }])
+  expect(defensive.modelCosts.get('deepseek-flash')).toBeCloseTo(0.148692, 9)
+  setPricingOverride(pricing)
 })

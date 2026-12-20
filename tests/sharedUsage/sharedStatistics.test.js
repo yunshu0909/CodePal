@@ -59,7 +59,7 @@ it('S05 pending live dates survive restart after sleep across several days',asyn
 it('U-05 DSH failure keeps Claude/Codex day ready with failedSources, and leaves Codex query valid',async()=>{
   const d=fixture({scanFn:vi.fn(async id=>{if(id==='dsh')throw Error('unreadable');return [record(id==='claude'?'claude-opus-5':'gpt-6-astra',10)]})})
   const c=await d.service.getCalendar({month:'2026-09'});expect(c.days['2026-09-17'].status).toBe('ready');expect(c.days['2026-09-17'].total).toBe(38)
-  expect(c.days['2026-09-17'].failedSources).toEqual([{id:'dsh',code:'unreadable',path:'~/.dsh/sessions'}]);expect(c.complete).toBe(true)
+  expect(c.days['2026-09-17'].failedSources).toEqual([{id:'dsh',code:'UNKNOWN',path:'~/.dsh/sessions'}]);expect(c.complete).toBe(true)
   expect((await d.service.getPlanTokens('codex',{start:'2026-09-17',end:'2026-10-17'})).records).toHaveLength(1)
   expect(d.entries.get('2026-09-17').sources.dsh.status).toBe('failed')
 })

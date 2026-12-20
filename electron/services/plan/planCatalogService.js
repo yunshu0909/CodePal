@@ -38,6 +38,17 @@ const validPlanIdShape = (id) => id === 'claude' || id === 'codex' || (typeof id
 const shortText = (text, max) => (typeof text === 'string' ? text.trim().slice(0, max) : '')
 
 /**
+ * 渠道标识（provider / modelPrefix）：先去首尾空白，再按完整长度（≤64）和字符集校验，不合法整次拒绝（不截断后再用）。
+ * @param {unknown} text @returns {string|null}
+ */
+const cleanIdentifier = (text) => {
+  if (typeof text !== 'string') return null
+  const trimmed = text.trim().toLowerCase()
+  if (!trimmed || trimmed.length > 64 || !/^[a-z0-9._/-]+$/.test(trimmed)) return null
+  return trimmed
+}
+
+/**
  * @param {unknown} route
  * @returns {object|null} 合法规则（只留认识的字段），否则 null
  */
@@ -55,8 +66,8 @@ function cleanRoute(route) {
   }
   for (const key of ['provider', 'modelPrefix']) {
     if (route[key] === undefined) continue
-    const value = shortText(route[key], 64).toLowerCase()
-    if (!value || !/^[a-z0-9._/-]+$/.test(value)) return null
+    const value = cleanIdentifier(route[key])
+    if (!value) return null
     out[key] = value
   }
   return out.source || out.provider || out.modelPrefix ? out : null
@@ -72,8 +83,8 @@ function cleanPayg(entry) {
   if (!SOURCE_IDS.includes(entry.source)) return null
   const out = { source: entry.source }
   if (entry.provider !== undefined) {
-    const provider = shortText(entry.provider, 64).toLowerCase()
-    if (!provider || !/^[a-z0-9._/-]+$/.test(provider)) return null
+    const provider = cleanIdentifier(entry.provider)
+    if (!provider) return null
     out.provider = provider
   }
   return out
@@ -212,7 +223,9 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
       const clean = cleanRoute({ source: route?.source, ...(route?.provider ? { provider: route.provider } : {}), pinned: true })
       if (!target || !clean || !clean.source) throw Error('INVALID_ROUTES')
       const same = (r) => r.pinned && r.source === clean.source && (r.provider || '') === (clean.provider || '') && !r.modelPrefix
-      for (const plan of catalog.plans) plan.routes = plan.routes.filter((r) => !same(r))
+      // 在用的卡和归档卡一起清：恢复归档卡时不会带回过期的手动指定（第 1 轮 1-5）
+      for (const plan of [...catalog.plans, ...(Array.isArray(catalog.archived) ? catalog.archived : [])])
+        plan.routes = plan.routes.filter((r) => !same(r))
       if (target.routes.length >= MAX_ROUTES) throw Error('INVALID_ROUTES')
       target.routes.push(clean)
       // 归到某订阅时自动从按量付费里去掉同一来源
@@ -232,7 +245,7 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
       if (payg) {
         const exists = current.some((entry) => entry.source === clean.source && (entry.provider || '') === (clean.provider || ''))
         next = exists ? current : [...current, clean]
-        for (const plan of catalog.plans)
+        for (const plan of [...catalog.plans, ...(Array.isArray(catalog.archived) ? catalog.archived : [])])
           plan.routes = plan.routes.filter((r) => !(r.pinned && r.source === clean.source && !r.modelPrefix))
       } else {
         next = current.filter((entry) => {

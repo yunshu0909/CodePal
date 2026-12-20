@@ -421,3 +421,109 @@ describe('按量付费存储（接口 E）', () => {
     await expect(createPlanCatalogService({ store: memoryStore() }).setPayg('nope', undefined, true)).rejects.toThrow('INVALID_ROUTES')
   })
 })
+
+
+describe('第 1 轮后端审核修复（1-5 / 1-6 / 1-7）', () => {
+  const memoryStore = () => {
+    const data = new Map()
+    return { get: (k) => structuredClone(data.get(k)), set: async (k, v) => data.set(k, structuredClone(v)) }
+  }
+  it('1-5 切换归属时同步清理归档卡的手动指定：移走 Codex→归 Claude→加回 Codex 不再 tie，payg 也清理归档', async () => {
+    let n = 0
+    const c = createPlanCatalogService({ store: memoryStore(), idFn: () => `p-new00000${++n}` })
+    await c.assign('codex', { source: 'dsh', provider: 'deepseek-official' })
+    await c.remove('codex')
+    await c.assign('claude', { source: 'dsh', provider: 'deepseek-official' })
+    const restored = await c.add({ templateId: 'codex' })
+    const codex = restored.plans.find((p) => p.templateId === 'codex')
+    expect(codex.routes.some((r) => r.pinned && r.source === 'dsh')).toBe(false)
+    expect(codex.routes).toEqual([{ source: 'codex', provider: 'openai' }])
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro', { provider: 'deepseek-official' }), restored.plans)).toMatchObject({
+      planId: 'claude',
+      status: 'plan',
+    })
+
+    const c2 = createPlanCatalogService({ store: memoryStore() })
+    await c2.assign('codex', { source: 'dsh', provider: 'deepseek-official' })
+    await c2.assign('codex', { source: 'agy', provider: 'google' })
+    await c2.remove('codex')
+    await c2.setPayg('dsh', 'deepseek-official', true)
+    const archivedCodex = c2.list().archived.find((p) => p.templateId === 'codex')
+    expect(archivedCodex.routes).toEqual([
+      { source: 'codex', provider: 'openai' },
+      { pinned: true, source: 'agy', provider: 'google' },
+    ])
+  })
+
+  it('1-6 渠道标识先去首尾空白再按完整长度和字符集校验；不合法整次拒绝不截断；payg=false 不删原有合法条目', async () => {
+    const long64 = 'a'.repeat(64)
+    const tooLong = long64 + '!'
+    // payg=true 超长：不写入截断后的渠道，也不清掉原来的手动归属
+    const c = createPlanCatalogService({ store: memoryStore() })
+    await c.assign('codex', { source: 'dsh', provider: 'deepseek' })
+    await expect(c.setPayg('dsh', tooLong, true)).rejects.toThrow('INVALID_ROUTES')
+    expect(c.list().payg).toBeUndefined()
+    expect(c.list().plans.find((p) => p.id === 'codex').routes).toContainEqual({ pinned: true, source: 'dsh', provider: 'deepseek' })
+
+    // payg=false 超长：不截断匹配，原有合法 64 字符条目还在
+    const c2 = createPlanCatalogService({ store: memoryStore() })
+    await c2.setPayg('dsh', long64, true)
+    await expect(c2.setPayg('dsh', tooLong, false)).rejects.toThrow('INVALID_ROUTES')
+    expect(c2.list().payg).toEqual([{ source: 'dsh', provider: long64 }])
+    await expect(c2.setPayg('dsh', tooLong, true)).rejects.toThrow('INVALID_ROUTES')
+    expect(c2.list().payg).toEqual([{ source: 'dsh', provider: long64 }])
+
+    // 首尾空白去掉后合法；assign 的 provider 同样处理
+    await c.setPayg('codex', '  OpenAI  ', true)
+    expect(c.list().payg).toContainEqual({ source: 'codex', provider: 'openai' })
+    await c.assign('claude', { source: 'dsh', provider: '  DeepSeek-Official  ' })
+    expect(c.list().plans.find((p) => p.id === 'claude').routes).toContainEqual({
+      pinned: true,
+      source: 'dsh',
+      provider: 'deepseek-official',
+    })
+    const before = c.list()
+    await expect(c.assign('claude', { source: 'dsh', provider: tooLong })).rejects.toThrow('INVALID_ROUTES')
+    await expect(c.assign('claude', { source: 'dsh', provider: 'bad provider!' })).rejects.toThrow('INVALID_ROUTES')
+    expect(c.list()).toEqual(before)
+  })
+
+  it('1-7 codepal 的 Claude 默认也进待确认 explicit-only，不进按量合计；点名规则/payg/tie 优先级不变', async () => {
+    const plans = [plan('claude', 'claude'), plan('codex', 'codex'), plan('p-zhipu0001', 'zhipu')]
+    const cRecord = rec('codepal', 'Claude Opus 5.5')
+    expect(routeRecord(cRecord, plans)).toMatchObject({ planId: null, status: 'ambiguous', reason: 'explicit-only' })
+    const named = [...plans, { id: 'p-codepal001', templateId: 'custom', name: '自定义', currency: 'USD', routes: [{ source: 'codepal', provider: 'anthropic' }] }]
+    expect(routeRecord(cRecord, named).planId).toBe('p-codepal001')
+    expect(routeRecord(cRecord, plans, [{ source: 'codepal', provider: 'anthropic' }])).toMatchObject({ status: 'payg', reason: 'payg' })
+    const tiePlans = [
+      { id: 'p-tie000001', routes: [{ source: 'codepal', provider: 'anthropic' }] },
+      { id: 'p-tie000002', routes: [{ source: 'codepal', provider: 'anthropic' }] },
+    ]
+    expect(routeRecord(cRecord, tiePlans)).toMatchObject({ status: 'ambiguous', reason: 'tie' })
+
+    const statistics = {
+      getRangeRecords: vi.fn(async () => ({
+        records: [{ ...rec('codepal', 'Claude Opus 5.5', { provider: 'anthropic' }), input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 }],
+        pending: false,
+        failedSources: [],
+        failedReasons: {},
+        legacyDays: [],
+        presentSources: ['codepal'],
+        cutoff: '2026-12-19T00:00:00.000Z',
+        revision: 1,
+      })),
+    }
+    const pricing = {
+      exchangeRate: 7,
+      aliases: {},
+      models: { 'claude-opus-5-5': { displayName: 'Claude Opus 5.5', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } },
+    }
+    const out = await createUnassignedQuery({
+      statistics,
+      catalog: { list: () => ({ schemaVersion: 1, plans }) },
+      pricingFn: () => pricing,
+    })({ start: '2026-12-01', end: '2026-12-20' })
+    expect(out.unassigned).toEqual([])
+    expect(out.ambiguous.map((r) => [r.channel, r.reason, r.total])).toEqual([['codepal:anthropic', 'explicit-only', 4]])
+  })
+})

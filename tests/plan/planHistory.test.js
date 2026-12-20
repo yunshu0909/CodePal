@@ -229,4 +229,71 @@ describe('订阅往期（接口 C）', () => {
     expect(statistics.getRangeRecords).not.toHaveBeenCalled()
     await expect(history('p-missing01')).rejects.toThrow('INVALID_PLAN')
   })
+
+  it('1-1 区间还没统计完（range.pending）时该期标 pending 且三个数值为 null，统计完成后照常算出', async () => {
+    const cycles = [
+      { id: 'p1', start: '2026-11-20', end: '2026-12-20', price: 8 },
+      { id: 'p2', start: '2026-12-20', end: '2027-01-20', price: 8 },
+    ]
+    const pricing8 = {
+      ...pricing,
+      models: {
+        ...pricing.models,
+        'gpt-6-astra': { displayName: 'GPT-6.3 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+      },
+    }
+    const records = [
+      rec('2026-12-19', 'gpt-6-astra', 2_000_000, { source: 'codex', provider: 'openai' }),
+      rec('2026-12-20', 'gpt-6-astra', 1_000_000, { source: 'codex', provider: 'openai' }),
+    ]
+    const ledger = makeLedger(planOf('codex', cycles))
+    const now = () => new Date('2026-12-19T16:02:00.000Z') // 北京 2026-12-20 00:02
+    const pending = await createPlanHistory({
+      ledger,
+      catalog,
+      statistics: makeStats(records, () => ({ pending: true })),
+      pricingFn: () => pricing8,
+      nowFn: now,
+    })('codex')
+    expect(pending.cycles).toHaveLength(2)
+    for (const cycle of pending.cycles) {
+      expect(cycle.pending).toBe(true)
+      expect(cycle.valueUSD).toBeNull()
+      expect(cycle.multiplier).toBeNull()
+      expect(cycle.breakevenDay).toBeNull()
+    }
+    const done = await createPlanHistory({
+      ledger,
+      catalog,
+      statistics: makeStats(records),
+      pricingFn: () => pricing8,
+      nowFn: now,
+    })('codex')
+    expect(done.cycles[0]).toMatchObject({ valueUSD: 16, multiplier: 2, breakevenDay: 30 })
+    expect(done.cycles[0].pending).toBeUndefined()
+    expect(done.cycles[1]).toMatchObject({ valueUSD: 8, multiplier: 1, breakevenDay: 1 })
+    expect(done.cycles[1].pending).toBeUndefined()
+  })
+
+
+  it('1-8 失败原因里的异常文字不透传：不能匹配稳定错误码一律 UNKNOWN', async () => {
+    const cycles = [{ id: 's1', start: '2026-11-01', end: '2026-11-10', price: 20 }]
+    const records = [rec('2026-11-02', 'gpt-6-astra', 20_000_000, { source: 'codex', provider: 'openai' })]
+    const ledger = makeLedger(planOf('codex', cycles))
+    const badText = 'ENOENT: no such file /home/tester/.codex/sessions/secret.jsonl'
+    const history = createPlanHistory({
+      ledger,
+      catalog,
+      statistics: makeStats(records, {
+        failedSources: [{ id: 'codex', code: badText }],
+        failedReasons: { codex: { code: badText, path: '~/.codex/sessions' } },
+      }),
+      pricingFn: () => pricing,
+      nowFn,
+    })
+    const [cycle] = (await history('codex')).cycles
+    expect(cycle.failedSources).toEqual([{ id: 'codex', code: 'UNKNOWN', path: '~/.codex/sessions' }])
+    expect(JSON.stringify(cycle.failedSources)).not.toContain('secret.jsonl')
+  })
+
 })
