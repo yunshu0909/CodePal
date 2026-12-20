@@ -90,6 +90,12 @@ export function getPricingModelKeys() {
   return new Set(Object.keys(activePricing.models));
 }
 
+/** 当前生效价格表的美元兑人民币汇率；取不到或无效时返回 null */
+export function getPricingExchangeRate() {
+  const rate = activePricing.exchangeRate;
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
 /**
  * 把同一个上游模型的别名归一到 canonical 名字
  *

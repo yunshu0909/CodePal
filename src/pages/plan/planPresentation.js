@@ -44,6 +44,14 @@ export function formatFee(value, currency = 'USD') {
 export function currencySymbol(currency) {
   return currency === 'CNY' ? '¥' : '$'
 }
+/**
+ * 弹层里的汇率提示：汇率最多保留 4 位小数并去掉末尾 0；取不到时写兜底文案。
+ * @param {number|null} rate 当前价格表的 exchangeRate @returns {string}
+ */
+export function exchangeRateHint(rate) {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return '算比例时按价格表里的汇率折算'
+  return `算比例时按 1 美元 = ${Number(rate.toFixed(4))} 元折算`
+}
 /** @param {number|null} value 金额（已是该币种） @param {'USD'|'CNY'} [currency] @returns {string} 取整金额或横杠 */
 export function formatMoney(value, currency = 'USD') {
   return typeof value !== 'number' || !Number.isFinite(value) ? '—' : currencySymbol(currency) + Math.round(value).toLocaleString('en-US')
