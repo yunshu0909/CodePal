@@ -324,3 +324,25 @@ describe('没写模型名的步骤（Astra 1-1）', () => {
     expect(records.find((r) => r.messageId === 'agy:conv-x:5')).toMatchObject({ model: 'unknown', input: 7, output: 8, cacheRead: 9 })
   })
 })
+
+describe('大 transcript（20 万步）不爆栈', () => {
+  it('单文件 20 万条：解析与缓存命中都逐条合并，不抛错且条数正确', async () => {
+    const home = makeHome()
+    const count = 200000
+    const lines = new Array(count)
+    for (let i = 0; i < count; i += 1) {
+      lines[i] = `{"created_at":"2026-01-01T08:00:00.000Z","model":"gemini-helium-high","input_tokens":1,"output_tokens":1,"cache_read_tokens":1,"step_index":${i + 1}}`
+    }
+    writeTranscript(home, 'conv-large', lines)
+
+    const first = await scanAgyLogs(START, END, depsFor(home))
+    expect(first).toHaveLength(count)
+    expect(first[0].messageId).toBe('agy:conv-large:1')
+    expect(first[count - 1].messageId).toBe(`agy:conv-large:${count}`)
+
+    // 第二次走 parsedCache 命中路径（entries.push(...hit)）
+    const second = await scanAgyLogs(START, END, depsFor(home))
+    expect(second).toHaveLength(count)
+    expect(second[0].messageId).toBe('agy:conv-large:1')
+  }, 30000)
+})

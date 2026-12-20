@@ -402,3 +402,24 @@ describe('sharedUsageStatistics 注入子进程式执行器', () => {
     expect(entries.get('2026-09-16').sources.claude.records.length).toBeGreaterThan(0)
   })
 })
+it('agy 20 万步 transcript：来源不再 failed，按天缓存条数与内容正确', async () => {
+  const homeDir = tempDir('agy-large-home-')
+  const count = 200000
+  const logDir = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain', 'conv-large', '.system_generated', 'logs')
+  fs.mkdirSync(logDir, { recursive: true })
+  const lines = new Array(count)
+  for (let i = 0; i < count; i += 1) {
+    lines[i] = `{"created_at":"2026-09-17T08:00:00.000Z","model":"gemini-helium-high","input_tokens":1,"output_tokens":1,"cache_read_tokens":1,"step_index":${i + 1}}`
+  }
+  fs.writeFileSync(path.join(logDir, 'transcript_full.jsonl'), lines.join('\n') + '\n')
+
+  const entries = new Map()
+  const { service } = createService({ homeDir, entries })
+  await service.ensureRange('2026-09-17', '2026-09-18')
+  const source = entries.get('2026-09-17')?.sources?.agy
+  expect(source?.status).toBe('ready')
+  expect(source?.reason).toBeUndefined()
+  expect(source?.records).toHaveLength(count)
+  expect(source.records[0]).toMatchObject({ provider: 'google', input: 1, output: 1 })
+  expect(source.records[count - 1]).toMatchObject({ provider: 'google', input: 1, output: 1, timestamp: '2026-09-17T08:00:00.000Z' })
+}, 30000)

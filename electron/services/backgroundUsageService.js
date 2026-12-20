@@ -29,8 +29,9 @@ async function listStrict(root) {
   const files = []
   for (const entry of await fs.readdir(root, { withFileTypes: true })) {
     const file = path.join(root, entry.name)
-    if (entry.isDirectory()) files.push(...await listStrict(file))
-    else if (entry.isFile() && entry.name.endsWith('.jsonl')) files.push(file)
+    if (entry.isDirectory()) {
+      for (const nested of await listStrict(file)) files.push(nested)
+    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) files.push(file)
   }
   return files
 }

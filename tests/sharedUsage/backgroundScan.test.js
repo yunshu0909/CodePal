@@ -2,6 +2,7 @@
 /** Background JSONL scanning without credentials or production data. @module tests/sharedUsage/backgroundScan */
 import { afterEach, expect, it } from 'vitest'
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -58,3 +59,49 @@ it('TC-001 BACKGROUND_SCAN missing directory is zero, realpath alias counts once
   await expect(d.service.status()).rejects.toThrow()
   await expect(d.service.scan(start, end)).rejects.toThrow()
 })
+
+it('TC-001 BACKGROUND_SCAN 大目录列表逐条合并，不因展开参数爆栈', async () => {
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'background-many-'))
+  homes.push(homeDir)
+  const models = path.join(homeDir, 'models-override')
+  const bgRoot = path.join(models, 'claude-home', 'projects')
+  const mainRoot = path.join(homeDir, '.claude', 'projects')
+  fs.mkdirSync(bgRoot, { recursive: true })
+  fs.mkdirSync(mainRoot, { recursive: true })
+  const realBg = fs.realpathSync(bgRoot)
+  const manyDir = path.join(realBg, 'many')
+  const count = 200000
+  const originalReaddir = fsp.readdir
+  const originalStat = fsp.stat
+  const dirEntries = Array.from({ length: count }, (_, i) => ({
+    name: `f${i}.jsonl`,
+    isDirectory: () => false,
+    isFile: () => true,
+  }))
+  let statCalls = 0
+  fsp.readdir = async (target, options) => {
+    const dir = String(target)
+    if (dir === realBg || dir === bgRoot) {
+      return [{ name: 'many', isDirectory: () => true, isFile: () => false }]
+    }
+    if (dir === manyDir) return dirEntries
+    return originalReaddir(target, options)
+  }
+  fsp.stat = async (target, ...rest) => {
+    if (String(target).startsWith(manyDir + path.sep)) {
+      statCalls += 1
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    }
+    return originalStat(target, ...rest)
+  }
+  try {
+    const filename = path.resolve('electron/services/backgroundUsageService.js')
+    const { createBackgroundUsageService } = require(filename)
+    const service = createBackgroundUsageService({ homeDir, env: { CODEPAL_MODELS_HOME: models } })
+    await expect(service.earliest()).resolves.toBeNull()
+    expect(statCalls).toBe(count)
+  } finally {
+    fsp.readdir = originalReaddir
+    fsp.stat = originalStat
+  }
+}, 30000)

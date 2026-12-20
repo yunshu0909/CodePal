@@ -3,7 +3,7 @@
 import {it, expect, vi} from 'vitest'
 import {createRequire} from 'node:module'
 const require = createRequire(import.meta.url)
-const {createSharedUsageStatistics} = require('../../electron/services/sharedUsageStatistics')
+const {createSharedUsageStatistics,SCHEMA,SEMANTICS} = require('../../electron/services/sharedUsageStatistics')
 const {aggregatePlanCosts} = require('../../electron/services/plan/planUsageService')
 const record = (model, input, timestamp='2026-09-17T03:00:00Z') => ({model,input,output:2,cacheRead:3,cacheCreate:4,timestamp:new Date(timestamp),project:'one'})
 export function fixture(extra={}) {
@@ -143,3 +143,44 @@ it('S03 a fresh persisted today snapshot is reused at startup, while an expired 
   const fresh=createSharedUsageStatistics(d);const state=await fresh.bootstrap();expect(d.scanFn).not.toHaveBeenCalled();expect(state.lastRunAt).toBe('2026-09-17T04:00:00.000Z')
   d.setNow('2026-09-17T04:06Z');const old=createSharedUsageStatistics(d);await old.bootstrap();expect(d.scanFn).toHaveBeenCalledTimes(3)
 })
+
+it('getPlanTokens 合并 20 万条记录逐条加入，不因展开参数爆栈且条数正确', async () => {
+  const count = 200000
+  const records = new Array(count)
+  for (let i = 0; i < count; i += 1) {
+    records[i] = { timestamp: '2026-09-17T03:00:00.000Z', model: 'gpt-6-astra', project: 'one', input: 1, output: 2, cacheRead: 3, cacheCreate: 4 }
+  }
+  const cutoff = '2026-09-17T04:00:00.000Z'
+  const missing = { status: 'missing', records: [], cutoff, complete: false }
+  const entries = new Map([['2026-09-17', {
+    schemaVersion: SCHEMA,
+    semantics: SEMANTICS,
+    date: '2026-09-17',
+    cutoff,
+    revision: 1,
+    sources: {
+      claude: { ...missing },
+      codex: { status: 'ready', records, cutoff, complete: false },
+      dsh: { ...missing },
+    },
+  }]])
+  const storage = {
+    read: vi.fn(async key => structuredClone(entries.get(key) || null)),
+    write: vi.fn(async (key, value) => entries.set(key, structuredClone(value))),
+    list: vi.fn(async () => [...entries.keys()].filter(key => /^\d{4}-\d{2}-\d{2}$/.test(key))),
+  }
+  const scanFn = vi.fn(async () => [])
+  const service = createSharedUsageStatistics({
+    storage,
+    scanFn,
+    sourceStatusFn: async () => 'present',
+    earliestFn: async () => '2026-09-17',
+    legacyReadFn: async () => null,
+    nowFn: () => new Date('2026-09-17T04:00:00Z'),
+  })
+  const result = await service.getPlanTokens('codex', { start: '2026-09-17', end: '2026-09-18' })
+  expect(scanFn).not.toHaveBeenCalled()
+  expect(result.records).toHaveLength(count)
+  expect(result.records[0]).toMatchObject({ source: 'codex', model: 'gpt-6-astra', input: 1 })
+  expect(result.metrics.records).toBe(count)
+}, 30000)

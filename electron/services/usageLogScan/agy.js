@@ -215,7 +215,7 @@ async function collectAgyEntries(deps, options = {}) {
     const cacheKey = `${file.path}|${file.mtimeMs}|${file.size}`
     const hit = useCache && file.mtimeMs !== null && file.size !== null ? parsedCache.get(cacheKey) : null
     if (hit) {
-      entries.push(...hit)
+      for (const entry of hit) entries.push(entry)
       continue
     }
     let content
@@ -247,7 +247,7 @@ async function collectAgyEntries(deps, options = {}) {
       if (parsedCache.size >= PARSED_CACHE_MAX) parsedCache.clear()
       parsedCache.set(cacheKey, fileEntries)
     }
-    entries.push(...fileEntries)
+    for (const entry of fileEntries) entries.push(entry)
   }
 
   return entries

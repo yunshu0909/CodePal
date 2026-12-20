@@ -771,6 +771,7 @@ function createSharedUsageStatistics(options = {}) {
     const publishedCutoff = new Date(dataCutoff || cutoff)
     const records = []
     for (const key of keys) demand.set(key, nowFn().getTime())
+    const recordLimit = Math.min(publishedCutoff.getTime(), midnight(cycle.end).getTime())
     let missingSource = true,
       pending = false
     for (const key of keys) {
@@ -780,11 +781,9 @@ function createSharedUsageStatistics(options = {}) {
       if (s.status === 'failed') throw Error('SOURCE_FAILED')
       if (s.status !== 'missing') missingSource = false
       if (key < dayKey(nowFn()) && !s.complete) pending = true
-      records.push(
-        ...s.records
-          .filter((r) => Date.parse(r.timestamp) < Math.min(publishedCutoff.getTime(), midnight(cycle.end).getTime()))
-          .map((r) => ({ ...r, source: id }))
-      )
+      for (const r of s.records) {
+        if (Date.parse(r.timestamp) < recordLimit) records.push({ ...r, source: id })
+      }
     }
     return {
       records,
