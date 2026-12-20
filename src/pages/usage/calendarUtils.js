@@ -45,8 +45,8 @@ export function parseGoalInput(text) {
   const value=Number(match[1]),unit=match[2].toUpperCase(),tokens=value*(unit==='B'?1e9:1e6)
   return Number.isFinite(tokens)&&tokens>0&&tokens<=Number.MAX_SAFE_INTEGER?{value,unit}:null
 }
-/** 工具 id → 显示名（和订阅页 channels.js 同一套） */
-const SOURCE_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'agy', zcode: 'ZCode', kimi: 'Kimi Code', minimax: 'MiniMax Code', dsh: 'dsh', codepal: 'CodePal 后台调用', legacy: '旧版统计（分不出工具）' }
+/** 工具 id → 显示名（和总则的来源显示名表一致） */
+const SOURCE_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', zcode: 'ZCode', kimi: 'Kimi Code', minimax: 'MiniMax Code', dsh: 'DeepSeek Harness', codepal: 'CodePal 后台调用', legacy: '旧版统计（分不出工具）' }
 /** @param {Record<string, number>} sources 当天按工具的 Token @returns {Array<{name: string, total: number}>} 从多到少 */
 export function getSourceRows(sources = {}) {
   return Object.entries(sources || {})

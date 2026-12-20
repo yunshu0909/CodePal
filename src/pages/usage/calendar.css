@@ -1,92 +1,99 @@
-/** 用量监测页样式（Native+ 新样式页面）：只放月历与构成卡的页面专属结构；颜色与字体只用全局变量。 */
+/** 用量监测页样式（Native+ 新样式页面）：今天卡、每天柱、本月构成；颜色与字体只用全局变量。 */
 /* 页面外壳、字体基线、滚动区由 PageShell native 与 styles/native.css 统一提供 */
-.uc-page .uc-body {display:flex;flex-direction:column;gap:12px;container-type:inline-size}
-.uc-page .uc-month-heading {display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:2px}
-.uc-page .uc-month-nav {display:flex;align-items:center;gap:12px;flex-shrink:0}
-.uc-page .uc-month-heading h2 {margin:0;font-size:22px;line-height:26px;letter-spacing:-.02em;font-weight:700}
-.uc-page .uc-nav {min-width:24px;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:rgba(0,0,0,.04);font-size:20px;color:var(--fg-2)}
-.uc-page .uc-nav:hover:not(:disabled) {background:rgba(0,0,0,.09)}
-.uc-page .uc-month-summary {font-size:13px;color:var(--fg-2);line-height:23px;flex:1;min-width:180px}
-.uc-page .uc-month-summary b {font-family:var(--num);font-variant-numeric:tabular-nums;color:var(--fg)}
-.uc-page .uc-month-summary small {font-size:11px;color:var(--fg-3)}
-.uc-page .uc-goal-anchor {position:relative;display:inline-block}
-.uc-page .uc-goal-button {padding:0;height:auto;min-height:0;border:0;background:none;color:var(--blue-fg);font-size:13px;line-height:18px;border-radius:0;border-bottom:1px dotted var(--blue-fg);vertical-align:baseline}
-.uc-page .uc-goal-button:hover {background:rgba(43,127,255,.08)}
-.uc-page .uc-card.uc-calendar {padding:12px 14px}
-.uc-page .uc-weekdays,.uc-page .uc-days {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
-.uc-page .uc-weekdays {text-align:center;font-size:10.5px;color:var(--fg-3);margin-bottom:4px}
-.uc-page .uc-day {appearance:none;font:inherit;text-align:left;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr auto;height:64px;min-width:0;padding:5px 7px;border:0;border-radius:9px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.06);color:var(--fg);cursor:pointer}
-.uc-page .uc-day:hover:not(:disabled):not(.uc-selected) {background:#f7f7fa;box-shadow:0 0 0 .5px rgba(0,0,0,.16)}
-.uc-page .uc-day.uc-today {background:var(--blue-bg);box-shadow:0 0 0 .5px rgba(43,127,255,.3)}
-.uc-page .uc-day.uc-today:hover:not(.uc-selected) {background:#ddeaff}
-.uc-page .uc-day.uc-selected {box-shadow:0 0 0 1.5px var(--blue),0 2px 8px rgba(43,127,255,.14)}
-.uc-page .uc-day.uc-day-disabled {background:transparent;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.06);cursor:default}
-.uc-page .uc-day-spacer {background:transparent;box-shadow:none}
-.uc-page .uc-day-number {font-size:10.5px;color:var(--fg-3);grid-column:1;grid-row:1}
-.uc-page .uc-today .uc-day-number {font-weight:700;color:var(--blue-fg)}
-.uc-page .uc-day-value {grid-column:1;grid-row:2/4;align-self:end;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:700;white-space:nowrap}
-.uc-page .uc-zero .uc-day-value {grid-column:1/3;color:var(--fg-3);font-weight:500}
-.uc-page .uc-day-percent {grid-column:2;grid-row:3;font-size:9.5px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
-.uc-page .uc-day .uc-ring,.uc-page .uc-day-ring-placeholder {grid-column:2;grid-row:1/3;align-self:center}
-.uc-page .uc-ring {position:relative;display:inline-block;flex-shrink:0}
-.uc-page .uc-ring svg {transform:rotate(-90deg);display:block}
-.uc-page .uc-ring circle {fill:none;stroke-width:4.5;stroke-linecap:round}
-.uc-page .uc-detail .uc-ring circle {stroke-width:7}
-.uc-page .uc-ring-percent {position:absolute;inset:0;display:grid;place-items:center;font-family:var(--num);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
-.uc-page .uc-under {color:var(--blue);--uc-state-color:var(--blue)}
-.uc-page .uc-done {color:var(--green);--uc-state-color:var(--green)}
-.uc-page .uc-over {color:var(--purple-fg);--uc-state-color:var(--purple)}
-.uc-page .uc-legend {display:flex;justify-content:flex-end;gap:14px;font-size:10px;color:var(--fg-3);margin-top:10px}
-.uc-page .uc-legend span {display:flex;align-items:center;gap:4px}
-.uc-page .uc-legend i {width:7px;height:7px;border-radius:50%;background:var(--uc-state-color)}
-.uc-page .uc-card.uc-detail {padding:10px 14px;display:flex;align-items:center;gap:14px}
-.uc-page .uc-detail-content {flex:1;min-width:0}
-.uc-page .uc-detail-heading {display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:4px;font-size:12.5px}
-.uc-page .uc-detail-heading strong {color:var(--blue-fg);font-family:var(--num);font-size:14px}
-.uc-page .uc-detail-heading>span {font-size:11px;color:var(--fg-3)}
-.uc-page .uc-model-row {grid-template-columns:minmax(70px,150px) minmax(20px,1fr) 60px 42px}
-.uc-page .uc-model-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.uc-page .uc-model-row b {text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums}
-.uc-page .uc-model-row>span:last-child {font-size:11px;text-align:right;color:var(--fg-3)}
-.uc-page .uc-other {color:var(--fg-3)}
-.uc-page .uc-six .uc-day {height:50px}
-.uc-page .uc-six .uc-day-percent {text-align:right}
-.uc-page .uc-six .uc-day .uc-ring {width:32px!important;height:32px!important}
-.uc-page .uc-six .uc-day .uc-ring svg {width:32px;height:32px}
-.uc-page .uc-error {display:flex;align-items:center;gap:10px;color:var(--red-fg);font-size:12px}
-.uc-page .uc-failure-note {color:var(--red-fg)!important}
-.uc-page .uc-skeleton .uc-day-value,.uc-page .uc-skeleton .uc-day-ring-placeholder {background:rgba(0,0,0,.07);border-radius:6px;animation:np-pulse 1.4s ease-in-out infinite}
-.uc-page .uc-day-ring-placeholder {width:36px;height:28px;display:grid;place-items:center;color:var(--red-fg)}
-.uc-page .uc-skeleton .uc-day-value {width:26px;height:10px}
-.uc-page .uc-popover {position:absolute;right:0;top:26px;z-index:30;width:278px;padding:14px;font-weight:400;cursor:default}
-.uc-page .uc-popover label {display:flex;align-items:center;gap:14px;margin:12px 0;white-space:nowrap}
-.uc-page .uc-popover input {width:100%;min-width:0;font-size:13px}
-.uc-page .uc-popover [role=alert] {display:block;color:var(--red-fg);font-size:11px;margin-bottom:8px}
-.uc-page .uc-popover small {display:block;line-height:1.6;font-size:11px;color:var(--fg-3)}
-/* Small native windows need separate text rows, rather than progressively smaller type. */
+.uc-page .uc-body {display:flex;flex-direction:column;gap:12px;container-type:inline-size;overflow-x:hidden}
+.uc-page .uc-cards {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.uc-page .uc-card {position:relative;min-width:0;padding:14px 16px;border-radius:12px;background:var(--card)}
+.uc-page .uc-card-hd {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.uc-page .uc-card-title {display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:14px;font-weight:700;letter-spacing:-.01em;line-height:18px}
+.uc-page .uc-daydate {font-size:12px;font-weight:400;color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uc-page.page-shell--native .btn.btn.uc-text-btn {height:24px;min-height:0;padding:0 4px;font-size:12px;flex:none;white-space:nowrap}
+.uc-page.page-shell--native .btn.btn.uc-nav {width:24px;min-width:24px;height:24px;padding:0;font-size:14px;line-height:16px}
+
+/* 今天卡 */
+.uc-page .uc-today-main {margin-top:10px;min-width:0}
+.uc-page .uc-hero {font-family:var(--num);font-size:40px;font-weight:700;line-height:44px;letter-spacing:-.02em;color:var(--blue-fg);white-space:nowrap}
+.uc-page .uc-sub {margin-top:2px;font-size:12px;line-height:14px;font-weight:500;color:var(--fg-2)}
+.uc-page .uc-today-rows {margin-top:12px;min-width:0}
+.uc-page .uc-warn-row {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:4px;min-width:0}
+.uc-page .uc-warn-row .np-st {white-space:normal;font-size:12px;line-height:16px}
+.uc-page .uc-pophost {position:relative;display:inline-flex;align-items:center}
+.uc-page .uc-failbox {display:flex;align-items:center;gap:10px;margin-top:12px;min-width:0}
+.uc-page .uc-fail-lines {flex:1;min-width:0}
+.uc-page .uc-errline {font-size:12px;line-height:16px;color:var(--red-fg);overflow-wrap:anywhere}
+.uc-page .uc-failbox .btn {flex:none}
+
+/* 通用条形行：名称 120 / 条 / 数值 64；本月构成再加一列 56 */
+.uc-page .uc-mrow {display:grid;align-items:center;gap:10px;height:22px;min-width:0;font-size:12px}
+.uc-page .uc-today-row {grid-template-columns:120px minmax(0,1fr) 64px}
+.uc-page .uc-mrow--mix {grid-template-columns:120px minmax(0,1fr) 56px 64px}
+.uc-page .uc-mrow-name {position:relative;min-width:0;padding-left:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uc-page .uc-mrow-name::before {content:"";position:absolute;left:0;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--mc,var(--fg-3))}
+.uc-page .uc-mrow-bar {display:block;height:5px;border-radius:3px;background:var(--track);overflow:hidden}
+.uc-page .uc-mrow-bar i {display:block;height:100%;border-radius:3px;background:var(--mc,var(--blue))}
+.uc-page .uc-mrow-val {text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.uc-page .uc-mrow-cost {text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums;font-weight:500;color:var(--fg-2);white-space:nowrap}
+.uc-page .uc-today-row--fail .uc-mrow-val {color:var(--fg-3)}
+.uc-page .uc-mrow--other {color:var(--fg-3)}
+.uc-page .uc-mrow--other .uc-mrow-cost {color:var(--fg-3)}
+.uc-page .uc-mix-rows {margin-top:10px;min-width:0}
+.uc-page .uc-empty-line {margin-top:12px;font-size:12px;line-height:16px;color:var(--fg-3)}
+
+/* 每天柱 */
+.uc-page .uc-bars {position:relative;display:grid;gap:3px;align-items:end;height:112px;margin-top:10px}
+.uc-page .uc-bar {appearance:none;display:flex;flex-direction:column-reverse;min-width:0;height:100%;padding:0;border:0;border-radius:3px;background:transparent;font:inherit;cursor:pointer;position:relative}
+.uc-page .uc-bar-stk {display:flex;flex-direction:column-reverse;width:100%;border-radius:3px;overflow:hidden;opacity:.5}
+.uc-page .uc-bar-stk i {display:block;width:100%}
+.uc-page .uc-bar:hover .uc-bar-stk {opacity:.75}
+.uc-page .uc-bar--on .uc-bar-stk {opacity:1}
+.uc-page .uc-bar--on::after {content:"";position:absolute;left:50%;bottom:-7px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--fg)}
+.uc-page .uc-bar--future {pointer-events:none;cursor:default}
+.uc-page .uc-bar--future::before {content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:1px;background:var(--track)}
+.uc-page .uc-bar:focus-visible {outline:2px solid var(--blue);outline-offset:1px}
+.uc-page .uc-axis {display:grid;gap:3px;margin-top:10px;font-family:var(--num);font-size:10.5px;line-height:12px;color:var(--fg-3)}
+.uc-page .uc-axis span {text-align:center;white-space:nowrap}
+.uc-page .uc-monthnav {display:inline-flex;align-items:center;gap:4px;flex:none;font-family:var(--num);font-size:12px;font-weight:600;white-space:nowrap}
+.uc-page .uc-month-label {white-space:nowrap}
+.uc-page .uc-bars-foot {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-top:10px;min-width:0}
+.uc-page .uc-legend {display:flex;flex-wrap:wrap;gap:4px 12px;min-width:0;font-size:11.5px;line-height:16px;color:var(--fg-2)}
+.uc-page .uc-legend span {display:inline-flex;align-items:center;white-space:nowrap}
+.uc-page .uc-legend span::before {content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:var(--mc);flex:none}
+.uc-page .uc-total {margin-left:auto;flex:none;font-size:12px;line-height:16px;color:var(--fg-2);white-space:nowrap}
+.uc-page .uc-total b {font-family:var(--num);font-weight:600;color:var(--fg)}
+
+/* 骨架 */
+.uc-page .uc-sk {display:inline-block;border-radius:4px;background:rgba(0,0,0,.07)}
+.uc-page .uc-hero-sk {display:block;width:120px;height:40px;border-radius:8px}
+.uc-page .uc-sub-sk {display:block;width:220px;height:14px;margin-top:6px}
+.uc-page .uc-today-rows--sk .uc-mrow--sk {min-width:0}
+.uc-page .uc-sk-name {width:80px;height:10px}
+.uc-page .uc-sk-bar {width:100%;height:5px;border-radius:3px}
+.uc-page .uc-sk-val {width:36px;height:10px;justify-self:end}
+.uc-page .uc-total-sk {width:140px;height:14px;border-radius:4px}
+
+/* 补价格弹层 */
+.uc-page .uc-price-pop {position:absolute;right:-6px;top:32px;z-index:30;width:300px;max-width:calc(100vw - 220px);padding:10px 12px 12px;text-align:left;white-space:normal;font-weight:400;cursor:default}
+.uc-page .uc-price-pop::before {content:"";position:absolute;top:-5px;right:22px;width:10px;height:10px;background:#fff;transform:rotate(45deg);box-shadow:-.5px -.5px 0 rgba(0,0,0,.14)}
+.uc-page .uc-pop-title {font-size:12.5px;font-weight:600;line-height:16px}
+.uc-page .uc-price-model {margin-top:8px}
+.uc-page .uc-price-model-name {font-size:12px;font-weight:600;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uc-page .uc-price-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:4px}
+.uc-page .uc-price-pop .uc-in.np-in {height:24px;min-width:0;padding:0 6px}
+.uc-page .uc-in input {width:100%;min-width:0;border:0;background:transparent;padding:0;font:inherit;color:var(--fg);outline:none}
+.uc-page .uc-in input::placeholder {color:var(--fg-4)}
+.uc-page .uc-in.uc-in--busy {background:var(--card);box-shadow:none}
+.uc-page .uc-pop-hint {margin-top:8px;font-size:10.5px;line-height:14px;color:var(--fg-3)}
+.uc-page .uc-pop-error {margin-top:6px;font-size:11px;line-height:14px;color:var(--red-fg)}
+.uc-page .uc-pop-ft {display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+
+/* 空态、页面错误 */
+.uc-page .uc-unavail {display:grid;place-content:center;justify-items:center;min-height:220px;padding:0 12px;text-align:center}
+.uc-page .uc-empty-ic {width:32px;height:32px;border-radius:8px}
+.uc-page .uc-empty-ic svg {width:18px;height:18px}
+.uc-page .uc-unavail b {margin-top:12px;font-size:13px;line-height:18px;font-weight:600}
+.uc-page .uc-unavail p {max-width:560px;margin:2px 0 0;font-size:12px;line-height:16px;color:var(--fg-2)}
+.uc-page .uc-error {display:flex;align-items:center;gap:10px;color:var(--red-fg);font-size:12px;line-height:16px}
+
 @container (max-width:640px) {
- .uc-page .uc-month-heading {gap:8px;align-items:center}
- .uc-page .uc-month-summary {flex-basis:100%;min-width:0;line-height:21px}
- .uc-page .uc-month-summary small {display:block;margin-top:2px;line-height:17px}
- .uc-page .uc-card.uc-calendar {padding:10px}
- .uc-page .uc-weekdays,.uc-page .uc-days {gap:5px}
- .uc-page .uc-weekdays {font-size:11px;margin-bottom:6px}
- .uc-page .uc-calendar .uc-day {padding:4px;column-gap:2px;grid-template-columns:minmax(0,1fr) 28px;grid-template-rows:12px minmax(0,1fr) 15px}
- .uc-page .uc-day-number {font-size:11px;line-height:12px}
- .uc-page .uc-day-value {grid-column:1/3;grid-row:3;font-size:12px;line-height:15px}
- .uc-page .uc-calendar .uc-day-percent {grid-column:1;grid-row:2;align-self:center;text-align:left;font-size:10px;line-height:12px}
- .uc-page .uc-calendar .uc-day .uc-ring {width:28px!important;height:28px!important;align-self:start;justify-self:end}
- .uc-page .uc-calendar .uc-day .uc-ring svg {width:28px;height:28px}
- .uc-page .uc-day-ring-placeholder {width:28px;height:25px}
- .uc-page .uc-card.uc-detail {gap:10px;padding:12px}
- .uc-page .uc-detail>.uc-ring {align-self:flex-start}
- .uc-page .uc-model-row {grid-template-columns:minmax(95px,1.6fr) minmax(24px,1fr) 45px 32px;gap:8px;font-size:12px}
- .uc-page .uc-popover {right:auto;left:-40px;width:260px}
+  .uc-page .uc-bars-foot {align-items:flex-start}
+  .uc-page .uc-price-pop {right:-6px}
 }
-@container (max-width:560px) {
- .uc-page .uc-calendar .uc-day {grid-template-columns:minmax(0,1fr) 26px}
- .uc-page .uc-calendar .uc-day .uc-ring {width:26px!important;height:26px!important}
- .uc-page .uc-calendar .uc-day .uc-ring svg {width:26px;height:26px}
-}
-/* 3.0.0：日详情「按模型 / 按工具」切换靠右 */
-.uc-detail-heading .uc-detail-switch { margin-left: auto; }
