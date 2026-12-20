@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { createSharedUsageStatistics, dayKey, SCHEMA, SEMANTICS } = require('../../electron/services/sharedUsageStatistics')
+const { createPlanHistory } = require('../../electron/services/plan/planHistoryService')
 
 const rec = (model, input, timestamp, extra = {}) => ({
   model,
@@ -615,4 +616,101 @@ it('P1 返工2 1-2②：跨日刷新进行中打开日历，进度回调只报�
   }
   const last = progress.mock.calls.at(-1)[0]
   expect(last.data.total).toBe(35)
+})
+
+it('3.0.2 冷启动：两张卡各 5 期的全部往期都随预热进入快照，tick 卡住时 planHistory 全部期立即返回', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start) => {
+    const timestamp = start.getTime() + 3600000
+    if (id === 'claude') return [rec('claude-opus-5', 10, timestamp, { provider: 'anthropic' })]
+    if (id === 'codex') return [rec('gpt-6-astra', 20, timestamp, { provider: 'openai' })]
+    return []
+  })
+  const makeCycles = (prefix, startDay, count) => Array.from({ length: count }, (_, index) => {
+    const start = `2026-08-${String(startDay + index * 5).padStart(2, '0')}`
+    const end = `2026-08-${String(startDay + (index + 1) * 5).padStart(2, '0')}`
+    return { id: `${prefix}-${index + 1}`, start, end, price: 20 }
+  })
+  const cyclesByPlan = {
+    claude: makeCycles('claude', 1, 5),
+    codex: makeCycles('codex', 3, 5),
+  }
+  const catalog = {
+    list: () => ({
+      plans: [
+        { id: 'claude', templateId: 'claude', name: 'Claude Code', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] },
+        { id: 'codex', templateId: 'codex', name: 'Codex', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] },
+      ],
+    }),
+  }
+  const ledger = {
+    readLedger: vi.fn(async (planId) => ({
+      plan: { ...catalog.list().plans.find((plan) => plan.id === planId), cycles: structuredClone(cyclesByPlan[planId]) },
+    })),
+  }
+  const pricing = {
+    exchangeRate: 6.73,
+    aliases: {},
+    models: {
+      'claude-opus-5': { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 },
+      'gpt-6-astra': { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 },
+    },
+  }
+
+  const warm = h.make({ earliestFn: async () => '2026-08-01' })
+  await warm.ensureRange('2026-08-01', '2026-08-29')
+  h.setNow('2026-09-17T04:05:00Z')
+  h.scanFn.mockClear()
+
+  const allCycles = [...cyclesByPlan.claude, ...cyclesByPlan.codex]
+  const latestCycles = [cyclesByPlan.claude.at(-1), cyclesByPlan.codex.at(-1)]
+  const service = h.make({ earliestFn: async () => '2026-08-01' })
+  const history = (planId) => createPlanHistory({
+    ledger,
+    catalog,
+    statistics: service,
+    pricingFn: () => pricing,
+    nowFn: () => new Date('2026-09-17T04:05:00.000Z'),
+  })(planId)
+
+  const gate = h.scanFn.blockNext()
+  const boot = service.bootstrap({ cycles: latestCycles, preheatCycles: allCycles })
+  await gate.started
+  try {
+    h.reads.length = 0
+    const [hc, hx] = await Promise.all([within(history('claude')), within(history('codex'))])
+    expect(hc.ok).toBe(true)
+    expect(hx.ok).toBe(true)
+    expect(hc.value.cycles).toHaveLength(5)
+    expect(hx.value.cycles).toHaveLength(5)
+    expect(hc.value.cycles.every((cycle) => !cycle.pending)).toBe(true)
+    expect(hx.value.cycles.every((cycle) => !cycle.pending)).toBe(true)
+    expect(hc.value.cycles.map((cycle) => cycle.id)).toEqual(cyclesByPlan.claude.map((cycle) => cycle.id))
+    expect(hx.value.cycles.map((cycle) => cycle.id)).toEqual(cyclesByPlan.codex.map((cycle) => cycle.id))
+    expect(h.reads).toEqual([])
+    expect(h.scanFn).toHaveBeenCalledTimes(1)
+  } finally {
+    gate.release()
+    await boot
+  }
+})
+
+it('3.0.2 冷启动：预热读全部周期，但 tick 后的补填仍只补每张卡最后一期，不扫历史周期', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start) => [rec(id === 'codex' ? 'gpt-6-astra' : 'claude-opus-5', 10, start.getTime() + 3600000)])
+  const latest = { id: 'latest', start: '2026-08-20', end: '2026-08-22', price: 20 }
+  const earlier = [
+    { id: 'e1', start: '2026-07-01', end: '2026-07-03', price: 20 },
+    { id: 'e2', start: '2026-07-10', end: '2026-07-12', price: 20 },
+  ]
+  const warm = h.make({ earliestFn: async () => '2026-07-01' })
+  await warm.ensureRange('2026-08-20', '2026-08-22')
+  h.scanFn.mockClear()
+  const service = h.make({ earliestFn: async () => '2026-07-01' })
+
+  await service.bootstrap({ cycles: [latest], preheatCycles: [...earlier, latest] })
+
+  const scannedStartDays = h.scanFn.mock.calls.map(([, start]) => dayKey(start))
+  expect(scannedStartDays.length).toBeGreaterThan(0)
+  expect(scannedStartDays.every((key) => key >= '2026-09-01')).toBe(true)
 })

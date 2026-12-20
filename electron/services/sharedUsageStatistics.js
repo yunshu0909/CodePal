@@ -286,6 +286,8 @@ scans = 0,
     }
     let fromCache = null
     for (const key of (await storage.list()).sort()) {
+      // 日志侧已知最早日时，更晚的缓存日不可能让 min(日志, 缓存) 更早，跳过省掉整段缓存扫描
+      if (fromLogs && key >= fromLogs) break
       const e = await readCachedDay(key)
       if (e?.sources?.[id]?.records?.some((r) => FIELDS.some((f) => r[f] > 0))) {
         fromCache = key
@@ -348,34 +350,32 @@ scans = 0,
     ...(extraIds.length ? { sourcesVersion: SOURCES_VERSION } : {}),
   })
   function good(entry, key) {
-    return (
-      entry?.schemaVersion === SCHEMA &&
-      entry.semantics === SEMANTICS &&
-      entry.date === key &&
-      sourceIds.every((id) => {
-        const s = entry.sources?.[id]
-        // Version-one caches remain valid: missing background / 3.0.0 new sources are supplemented lazily.
-        if (supplementary.has(id) && !s) return true
-        return (
-          s &&
-          ['ready', 'missing', 'failed'].includes(s.status) &&
-          typeof s.complete === 'boolean' &&
-          Array.isArray(s.records) &&
-          Number.isFinite(Date.parse(s.cutoff)) &&
-          Date.parse(s.cutoff) > midnight(key).getTime() &&
-          Date.parse(s.cutoff) <= midnight(nextDay(key)).getTime() &&
-          s.records.every(
-            (r) =>
-              typeof r.model === 'string' &&
-              (r.provider === undefined || typeof r.provider === 'string') &&
-              Number.isFinite(Date.parse(r.timestamp)) &&
-              Date.parse(r.timestamp) >= midnight(key).getTime() &&
-              Date.parse(r.timestamp) < Math.min(midnight(nextDay(key)).getTime(), Date.parse(s.cutoff)) &&
-              FIELDS.every((f) => Number.isInteger(r[f]) && r[f] >= 0)
-          )
-        )
-      })
-    )
+    const dayStartMs = midnight(key).getTime(),
+      dayEndMs = midnight(nextDay(key)).getTime()
+    if (!(entry?.schemaVersion === SCHEMA && entry.semantics === SEMANTICS && entry.date === key)) return false
+    for (const id of sourceIds) {
+      const s = entry.sources?.[id]
+      // Version-one caches remain valid: missing background / 3.0.0 new sources are supplemented lazily.
+      if (supplementary.has(id) && !s) continue
+      if (
+        !s ||
+        !['ready', 'missing', 'failed'].includes(s.status) ||
+        typeof s.complete !== 'boolean' ||
+        !Array.isArray(s.records)
+      )
+        return false
+      const cutoffMs = Date.parse(s.cutoff)
+      if (!Number.isFinite(cutoffMs) || cutoffMs <= dayStartMs || cutoffMs > dayEndMs) return false
+      const recordUpperMs = Math.min(dayEndMs, cutoffMs)
+      for (const r of s.records) {
+        if (typeof r?.model !== 'string') return false
+        if (r.provider !== undefined && typeof r.provider !== 'string') return false
+        const timestampMs = Date.parse(r.timestamp)
+        if (!Number.isFinite(timestampMs) || timestampMs < dayStartMs || timestampMs >= recordUpperMs) return false
+        for (const f of FIELDS) if (!Number.isInteger(r[f]) || r[f] < 0) return false
+      }
+    }
+    return true
   }
   async function readCachedDay(key) {
     const entry = await storage.read(key)
@@ -1065,19 +1065,27 @@ scans = 0,
       }
     }
     // 只读缓存文件，不扫日志；读到的合格日缓存放进 days，随任务结束发布成快照
-    for (const key of keys) await loadDay(key)
+    // 小批量并行读盘，避免上百天缓存逐个 readFile 排队拖慢启动快照发布
+    const keyList = [...keys]
+    for (let index = 0; index < keyList.length; index += 16) {
+      await Promise.all(keyList.slice(index, index + 16).map((key) => loadDay(key)))
+    }
   }
   async function bootstrap(cycles = []) {
+    // 兼容两种入参：数组（旧调用）同时用于预热与补填；对象由主进程给出全量预热周期 + 每卡最后一期补填
+    const preheatCycles = Array.isArray(cycles) ? cycles : (Array.isArray(cycles?.preheatCycles) ? cycles.preheatCycles : [])
+    const tailCycles = Array.isArray(cycles) ? cycles : (Array.isArray(cycles?.cycles) ? cycles.cycles : [])
     await discover()
     // 先排轻量预热任务并发布快照，让启动时的慢 tick 期间页面能先读上次存下的数
-    await enqueue(() => preheat(cycles))
+    await enqueue(() => preheat(preheatCycles))
     if (!lastRunAt || nowFn().getTime() - Date.parse(lastRunAt) >= 300000) await tick()
     const today = dayKey(nowFn())
     if (earliestDate) {
       const start = today.slice(0, 7) + '-01' > earliestDate ? today.slice(0, 7) + '-01' : earliestDate
       await ensureRange(start, nextDay(today))
     }
-    for (const c of cycles) if (c?.start && c?.end) await ensureRange(c.start, c.end)
+    // 只补每张卡最后一期；往期已在预热快照里，不因为预热去扫历史日志
+    for (const c of tailCycles) if (c?.start && c?.end) await ensureRange(c.start, c.end)
     return { lastRunAt, dataCutoff, revision }
   }
   return {

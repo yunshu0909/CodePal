@@ -108,10 +108,21 @@ planService.unassigned = createUnassignedQuery({ statistics: usageStatistics, ca
 planService.history = createPlanHistory({ ledger: planLedger, catalog: planCatalog, statistics: usageStatistics, pricingFn: planPricing })
 registerPlanHandlers({ ipcMain, service: planService })
 const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistics,getCycles:async()=>{
-  const cycles=[]
-  for(const {id} of planCatalog.list().plans){try{const result=await planLedger.readLedger(id);const cycle=result.plan.cycles.at(-1);if(cycle)cycles.push(cycle)}catch{/* 一张卡读不了不挡别的卡预热 */}}
-  return cycles
+  const cycles=[] // 每张卡最后一期：启动 tick 后只补这些，不扫全部历史
+  const preheatCycles=[] // 每张卡账本里的全部周期：只供启动预热读缓存快照
+  for(const {id} of planCatalog.list().plans){
+    try{
+      const result=await planLedger.readLedger(id)
+      const all=Array.isArray(result.plan?.cycles)?result.plan.cycles:[]
+      for(const cycle of all)if(cycle?.start&&cycle?.end)preheatCycles.push(cycle)
+      const latest=all.at(-1)
+      if(latest)cycles.push(latest)
+    }catch{/* 一张卡读不了不挡别的卡预热 */}
+  }
+  return {cycles,preheatCycles}
 },onError:()=>console.warn('[usage-statistics] background update failed')})
+// 启动即开始统计采样钟（含预热读缓存），让窗口加载前就发布已含全部账本周期的快照
+void usageScheduler.start()
 usageStatistics.subscribe(snapshot=>{
   for(const window of BrowserWindow.getAllWindows()){if(!window.isDestroyed()){try{window.webContents.send('usage-statistics:changed',snapshot)}catch{/* Window may close during a batch. */}}}
 })
@@ -204,8 +215,6 @@ app.whenReady().then(async () => {
   registerPricingRegistryHandlers({ ipcMain, effectiveFn: planPricing })
 
   createWindow()
-  // The sampling clock belongs to the app process, including when macOS has no window.
-  void usageScheduler.start()
 
   // 启动后异步后台刷新所有 registry（不阻塞启动；结果下次启动才生效，避免 UI 中途跳变）
   setTimeout(() => {
