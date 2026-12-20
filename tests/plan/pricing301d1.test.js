@@ -139,7 +139,8 @@ it('1-4 别名目标已有官方价时跳过自填价（存储不删）；用量
   // 渲染层自己合并到一个别名键上的自填项（own）时也按同一规则跳过
   setPricingOverride({ models: { 'deepseek-flash': { ...price(9), own: true } }, aliases: {} })
   const defensive = calculateCosts([{ name: 'deepseek-flash', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 }])
-  expect(defensive.modelCosts.get('deepseek-flash')).toBeCloseTo(0.148692, 9)
+  // 兜底回到打包价格表里 DeepSeek V4.1 Flash 的官方价（人民币价随汇率折算，不写死）
+  expect(defensive.modelCosts.get('deepseek-flash')).toBeCloseTo(pricing.models['deepseek-v4-1-flash'].input, 9)
   setPricingOverride(pricing)
 })
 

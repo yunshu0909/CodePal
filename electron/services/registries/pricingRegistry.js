@@ -26,7 +26,7 @@ const { loadPackagedJson } = require('./loadPackagedJson')
 const HARDCODED_PRICING_FALLBACK = Object.freeze({
   version: 'hardcoded-fallback',
   updatedAt: null,
-  exchangeRate: 6.7253,
+  exchangeRate: 6.706,
   // 别名 → canonical：同一上游模型在不同客户端 / 版本里写成不同 id 时归一
   // （keys 与 canonical 都写成 normalizeModelKey 之后的形式）
   aliases: {
@@ -37,6 +37,7 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'k3-256k': 'kimi-k3',
     'deepseek-v4-1-flash-1017': 'deepseek-v4.1-flash',
     'deepseek-v4-1-flash-1214': 'deepseek-v4.1-flash',
+    'glm-x-preview-k': 'glm-5-4',
   },
   // 和 src/config/pricing.json 的 models 逐项一致（含 history 历史价），顺序也一样。
   // tests/plan/pricingFallbackSync.test.js 守着：改了 pricing.json 就把同样的改动抄到这里。
@@ -49,9 +50,6 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'gpt-6-rosalind': { displayName: 'GPT-6 Rosalind', input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
     'gpt-6-astra-law': { displayName: 'GPT-6 Astra for Law', input: 10, output: 50, cacheRead: 1, cacheWrite: 0 },
     'gpt-6-1-sol': { displayName: 'GPT-6.1 Sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-    'gpt-6-3-astra': { displayName: 'GPT-6.3 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
-    'gpt-6-2-sol': { displayName: 'GPT-6.2 Sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-    'gpt-6-2-astra': { displayName: 'GPT-6.2 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
     'claude-sonnet-5-5': { displayName: 'Claude Sonnet 5.5', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, history: [{ until: '2026-10-07', input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }] },
     'claude-opus-5-5': { displayName: 'Claude Opus 5.5', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     'claude-opus-5': { displayName: 'Claude Opus 5', input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
@@ -67,7 +65,6 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'claude-haiku-4-5': { displayName: 'Claude Haiku 4.5', input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
     'claude-haiku-4-5-20251001': { displayName: 'Claude Haiku 4.5', input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
     'gpt-5-5': { displayName: 'GPT-5.5', input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 },
-    // GPT-5.6：Terra/Luna 顶层为 07-30 永久降价后的官方现价，history 为降价前上市价；Sol 的 08-21 促销价不计，始终原价
     'gpt-5-6': { displayName: 'GPT-5.6 Sol', input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
     'gpt-5-6-sol': { displayName: 'GPT-5.6 Sol', input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 },
     'gpt-5-6-terra': { displayName: 'GPT-5.6 Terra', input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5, history: [{ until: '2026-07-30', input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 }] },
@@ -83,15 +80,12 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'kimi-k3': { displayName: 'Kimi K3', input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
     'kimi-k2-5': { displayName: 'Kimi K2.5', input: 0.6, output: 3, cacheRead: 0.15, cacheWrite: 0 },
     'kimi-for-coding': { displayName: 'Kimi for Coding', input: 0.6, output: 3, cacheRead: 0.15, cacheWrite: 0 },
-    // Gemini 官方价（ai.google.dev/gemini-api/docs/pricing，2026-12-19 核对；只有隐式缓存，没有缓存写入价）
-    'gemini-4-neon': { displayName: 'Gemini 4 Neon', input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
-    'gemini-4-carbon': { displayName: 'Gemini 4 Carbon', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
-    'gemini-4-hydrogen': { displayName: 'Gemini 4 Hydrogen', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
-    'gemini-helium': { displayName: 'Gemini Helium', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
-    'deepseek-v4-1-flash': { displayName: 'DeepSeek V4.1 Flash', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 },
-    'deepseek-v4-flash-vision-exp': { displayName: 'DeepSeek V4 Flash (Vision)', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 },
-    'deepseek-v4-pro': { displayName: 'DeepSeek V4 Pro', input: 0.669115, output: 2.007345, cacheRead: 0.022304, cacheWrite: 0.669115 },
-    'glm-5-3': { displayName: 'GLM-5.3', input: 1.189538, output: 4.163383, cacheRead: 0.297385, cacheWrite: 1.189538 },
+    'deepseek-v4-1-flash': { displayName: 'DeepSeek V4.1 Flash', input: 0.14912, output: 0.596481, cacheRead: 0.002982, cacheWrite: 0.14912, history: [{ until: '2026-12-20', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 }] },
+    'deepseek-v4-flash-vision-exp': { displayName: 'DeepSeek V4 Flash (Vision)', input: 0.14912, output: 0.596481, cacheRead: 0.002982, cacheWrite: 0.14912, history: [{ until: '2026-12-20', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 }] },
+    'deepseek-v4-pro': { displayName: 'DeepSeek V4 Pro', input: 0.671041, output: 2.013123, cacheRead: 0.022368, cacheWrite: 0.671041, history: [{ until: '2026-12-20', input: 0.669115, output: 2.007345, cacheRead: 0.022304, cacheWrite: 0.669115 }] },
+    'glm-5-3': { displayName: 'GLM-5.3', input: 1.192962, output: 4.175365, cacheRead: 0.29824, cacheWrite: 1.192962, history: [{ until: '2026-12-20', input: 1.189538, output: 4.163383, cacheRead: 0.297385, cacheWrite: 1.189538 }] },
+    'glm-5-3-flash': { displayName: 'GLM-5.3-Flash', input: 0.119296, output: 0.417537, cacheRead: 0.034298, cacheWrite: 0.119296 },
+    'glm-5-4': { displayName: 'GLM-5.4', input: 1.192962, output: 4.175365, cacheRead: 0.29824, cacheWrite: 1.192962 },
     'claude-fable-5': { displayName: 'Claude Fable 5', input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
     'claude-mythos-5-1': { displayName: 'Claude Mythos 5.1', input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
     'claude-mythos-5': { displayName: 'Claude Mythos 5', input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
@@ -104,6 +98,14 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'gpt-5-4-pro': { displayName: 'GPT-5.4 pro', input: 30, output: 180, cacheRead: 30, cacheWrite: 0 },
     'gpt-5-2-pro': { displayName: 'GPT-5.2 pro', input: 21, output: 168, cacheRead: 21, cacheWrite: 0 },
     'gpt-5-pro': { displayName: 'GPT-5 pro', input: 15, output: 120, cacheRead: 15, cacheWrite: 0 },
+    'gemini-4-neon': { displayName: 'Gemini 4 Neon', input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+    'gemini-4-carbon': { displayName: 'Gemini 4 Carbon', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+    'gemini-4-hydrogen': { displayName: 'Gemini 4 Hydrogen', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+    'gemini-helium': { displayName: 'Gemini Helium', input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+    'gpt-6-3-astra': { displayName: 'GPT-6.3 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+    'gpt-6-2-sol': { displayName: 'GPT-6.2 Sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    'gpt-6-2-astra': { displayName: 'GPT-6.2 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+    'codex-auto-review': { displayName: 'Codex Auto-review', input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   },
 })
 
