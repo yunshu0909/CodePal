@@ -35,7 +35,8 @@ describe('GPT-5.6 pricing registry', () => {
   it('打包与服务器分发 JSON 包含全系官方单价', () => {
     // 版本只校验「形态合法 + 不早于已知基线」，不再钉死具体日期：
     // 钉死会让每次正常调价（09-08 → 09-12 → 09-13…）都误报一次回归。
-    expect(pricingData.version).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    // 同一天多次调价时价格维护员写成 2026-12-20.3 这样的序号后缀
+    expect(pricingData.version).toMatch(/^\d{4}-\d{2}-\d{2}(\.\d+)?$/)
     expect(pricingData.version.localeCompare('2026-09-12') >= 0).toBe(true)
     expect(validatePricing(pricingData).valid).toBe(true)
 
