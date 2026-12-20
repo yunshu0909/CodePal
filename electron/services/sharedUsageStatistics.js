@@ -583,6 +583,7 @@ scans = 0,
     if (end <= midnight(key)) return false
     const sources = { ...(old?.sources || {}) }
     let primaryChanged = false
+    let abortedByDispose = false
     for (const id of sourceIds) {
       if (old && !force && !retry && old.sources[id] && !pending.has(id)) continue
       if (retry && old?.sources[id] && old.sources[id].status !== 'failed') continue
@@ -626,6 +627,11 @@ scans = 0,
           complete: end.getTime() === midnight(nextDay(key)).getTime(),
         }
       } catch (error) {
+        // 应用退出时子进程被 dispose 打断：不把正常来源写成 failed 落盘，保留旧缓存下次启动重扫
+        if (error?.disposed === true) {
+          abortedByDispose = true
+          break
+        }
         // 记下稳定的失败错误码（不存异常文字/路径），排查时能区分权限、格式、超时等
         const reason = failureReason(error)
         const previous = old?.sources[id]?.status === 'ready' ? old.sources[id] : old?.sources[id]?.lastSuccess
@@ -639,6 +645,7 @@ scans = 0,
         }
       }
     }
+    if (abortedByDispose) return false
     const entry = {
       schemaVersion: SCHEMA,
       semantics: SEMANTICS,

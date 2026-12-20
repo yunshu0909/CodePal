@@ -379,6 +379,54 @@ describe('sharedUsageStatistics 注入子进程式执行器', () => {
     expect(timers.size).toBe(0)
   })
 
+
+  it('退出态（dispose）打断在途 fillDay：不再 fork，不把来源写成 failed，旧缓存保留', async () => {
+    const homeDir = createHome({ claude: true, codex: true, agy: false, background: false })
+    const entries = new Map()
+    const seeded = createService({ homeDir, entries })
+    await seeded.service.ensureRange('2026-09-16', '2026-09-17')
+    const before = JSON.stringify(entries.get('2026-09-16'))
+    expect(entries.get('2026-09-16').sources.claude.status).toBe('ready')
+    expect(entries.get('2026-09-16').sources.codex.status).toBe('ready')
+
+    const firstChild = makeFakeChild()
+    let markFirstStarted
+    const firstStarted = new Promise((resolve) => { markFirstStarted = resolve })
+    firstChild.postMessage.mockImplementation(() => { markFirstStarted() })
+    const fake = makeWorkerFork()
+    let forks = 0
+    const forkFn = vi.fn(() => {
+      forks += 1
+      if (forks === 1) return firstChild
+      return fake.forkFn()
+    })
+    const timers = new Map()
+    let nextTimerId = 0
+    const runner = createUsageScanWorkerRunner({
+      forkFn,
+      timeoutMs: 120000,
+      setTimeoutFn: (fn, ms) => {
+        nextTimerId += 1
+        timers.set(nextTimerId, { fn, ms })
+        return nextTimerId
+      },
+      clearTimeoutFn: (id) => { timers.delete(id) },
+      logger: { warn: vi.fn() },
+    })
+    const { service } = createService({ homeDir, entries, scanExecutor: runner })
+
+    const range = service.ensureRange('2026-09-16', '2026-09-18', { force: true })
+    await firstStarted
+    await runner.dispose()
+    await expect(range).resolves.toEqual(['2026-09-16', '2026-09-17'])
+
+    expect(forks).toBe(1)
+    expect(timers.size).toBe(0)
+    expect(JSON.stringify(entries.get('2026-09-16'))).toBe(before)
+    expect(entries.get('2026-09-16').sources.claude.status).toBe('ready')
+    expect(entries.get('2026-09-16').sources.codex.status).toBe('ready')
+    expect(entries.get('2026-09-17')).toBeUndefined()
+  })
   it('子进程崩溃记 failed（USAGE_SCAN_WORKER_UNAVAILABLE）并自动重启继续扫', async () => {
     const homeDir = createHome({ claude: true, codex: false, agy: false, background: false })
     const crashed = makeFakeChild()

@@ -20,6 +20,48 @@ const WORKER_UNAVAILABLE = 'USAGE_SCAN_WORKER_UNAVAILABLE'
 const WORKER_TIMEOUT = 'USAGE_SCAN_WORKER_TIMEOUT'
 const WORKER_FAILED = 'USAGE_SCAN_WORKER_FAILED'
 
+/** 子进程运行必需的基础系统变量（其余如 API 密钥一律不继承） */
+const WORKER_PROCESS_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'SystemRoot',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+]
+
+const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,31}$/
+
+/** @param {object} [env] @returns {object} 只含系统运行白名单 + 扫描路径变量的子进程环境 */
+function pickWorkerProcessEnv(env = process.env) {
+  const picked = {}
+  if (!env || typeof env !== 'object') return picked
+  for (const key of WORKER_PROCESS_ENV_KEYS) {
+    const value = env[key]
+    if (typeof value === 'string' && value) picked[key] = value
+  }
+  return { ...picked, ...pickScanEnv(env) }
+}
+
+/** @param {object} [env] @returns {{serviceName: string, env: object}} utilityProcess.fork 的最小环境选项 */
+function createWorkerForkOptions(env = process.env) {
+  return { serviceName: 'usage-scan', env: pickWorkerProcessEnv(env) }
+}
+
+/** @param {object} [detail] @returns {string} 只允许稳定错误码进日志，其余记 UNKNOWN */
+function stableLogCode(detail) {
+  if (typeof detail?.code === 'string' && STABLE_CODE.test(detail.code)) return detail.code
+  if (typeof detail?.message === 'string' && STABLE_CODE.test(detail.message)) return detail.message
+  return 'UNKNOWN'
+}
+
 /** @param {string} code @param {string} [message] @returns {Error} */
 function stableError(code, message = code) {
   const error = new Error(message)
@@ -47,14 +89,24 @@ function createUsageScanWorkerRunner(options = {}) {
   const logger = options.logger || console
   const forkFn = options.forkFn || (() => {
     const { utilityProcess } = require('electron')
-    return utilityProcess.fork(path.join(__dirname, 'usageScanWorker.js'), [], {
-      serviceName: 'usage-scan',
-    })
+    return utilityProcess.fork(
+      path.join(__dirname, 'usageScanWorker.js'),
+      [],
+      createWorkerForkOptions(process.env)
+    )
   })
 
   let child = null
+  let disposed = false
   let nextId = 1
   const pending = new Map()
+
+  /** @returns {Error} 退出态下被打断的请求错误（不伪装成空数组 / 0，且不落盘 failed） */
+  function disposedError() {
+    const error = stableError(WORKER_UNAVAILABLE)
+    error.disposed = true
+    return error
+  }
 
   /**
    * 结束所有等待中的请求（失败而不是空数组）
@@ -65,10 +117,34 @@ function createUsageScanWorkerRunner(options = {}) {
     const dropped = pending.size
     for (const [, entry] of pending) {
       clearTimer(entry.timer)
-      entry.reject(stableError(code))
+      const error = stableError(code)
+      if (disposed) error.disposed = true
+      entry.reject(error)
     }
     pending.clear()
 
+    if (dropped > 0 && reason) {
+      logger.warn(`Usage scan worker unavailable (${reason}); affected source/day marked failed`)
+    }
+  }
+
+  /**
+   * 结束某个子进程实例上的在途请求（超时 / 发消息异常 / 崩溃时避免其他请求干等）
+   * @param {object} targetChild - 被放弃的子进程句柄
+   * @param {string} code - 稳定错误码
+   * @param {string} [reason] - 告警原因
+   */
+  function failPendingForChild(targetChild, code, reason) {
+    let dropped = 0
+    for (const [id, entry] of pending) {
+      if (entry.child !== targetChild) continue
+      pending.delete(id)
+      clearTimer(entry.timer)
+      const error = stableError(code)
+      if (disposed) error.disposed = true
+      entry.reject(error)
+      dropped += 1
+    }
     if (dropped > 0 && reason) {
       logger.warn(`Usage scan worker unavailable (${reason}); affected source/day marked failed`)
     }
@@ -79,6 +155,7 @@ function createUsageScanWorkerRunner(options = {}) {
    * @returns {object} 子进程句柄
    */
   function ensureChild() {
+    if (disposed) throw disposedError()
     if (child) return child
 
     const spawned = forkFn()
@@ -96,7 +173,7 @@ function createUsageScanWorkerRunner(options = {}) {
         const text = typeof detail?.message === 'string' && detail.message ? detail.message : WORKER_FAILED
         const error = new Error(text)
         if (typeof detail?.code === 'string' && detail.code) error.code = detail.code
-        logger.warn(`Usage scan worker returned error: ${text}${detail?.code ? ` (${detail.code})` : ''}`)
+        logger.warn(`Usage scan worker returned error (${stableLogCode(detail)})`)
         entry.reject(error)
         return
       }
@@ -119,7 +196,7 @@ function createUsageScanWorkerRunner(options = {}) {
     spawned.on('exit', () => {
       if (child !== spawned) return
       child = null
-      failAllPending(WORKER_UNAVAILABLE, 'worker exited')
+      failPendingForChild(spawned, WORKER_UNAVAILABLE, 'worker exited')
     })
 
     return child
@@ -140,11 +217,19 @@ function createUsageScanWorkerRunner(options = {}) {
    */
   function runUsageScanInWorker(request = {}) {
     return new Promise((resolve, reject) => {
+      if (disposed) {
+        reject(disposedError())
+        return
+      }
       let requestChild
       try {
         requestChild = ensureChild()
       } catch (error) {
-        logger.warn(`Usage scan worker failed to start: ${error?.message || error}`)
+        if (error?.disposed) {
+          reject(error)
+          return
+        }
+        logger.warn('Usage scan worker failed to start; affected source/day marked failed')
         reject(stableError(WORKER_UNAVAILABLE))
         return
       }
@@ -156,16 +241,17 @@ function createUsageScanWorkerRunner(options = {}) {
         if (!pending.has(id)) return
         pending.delete(id)
         logger.warn(`Usage scan worker timed out after ${timeoutMs}ms; restarting worker`)
+        if (child === requestChild) child = null
         try {
           requestChild.kill()
         } catch {
           // 已被回收
         }
-        if (child === requestChild) child = null
         reject(stableError(WORKER_TIMEOUT))
+        failPendingForChild(requestChild, WORKER_UNAVAILABLE, 'worker restarted after timeout')
       }, timeoutMs)
 
-      pending.set(id, { resolve, reject, timer })
+      pending.set(id, { resolve, reject, timer, child: requestChild })
 
       try {
         const start = request.start instanceof Date ? request.start : new Date(request.start)
@@ -184,7 +270,7 @@ function createUsageScanWorkerRunner(options = {}) {
           windowKey: request.windowKey ?? null,
           windowStart: windowStart && !Number.isNaN(windowStart.getTime()) ? windowStart.toISOString() : null,
         })
-      } catch (error) {
+      } catch {
         pending.delete(id)
         clearTimer(timer)
         if (child === requestChild) child = null
@@ -193,7 +279,8 @@ function createUsageScanWorkerRunner(options = {}) {
         } catch {
           // 已退出
         }
-        logger.warn(`Usage scan worker postMessage failed: ${error?.message || error}`)
+        failPendingForChild(requestChild, WORKER_UNAVAILABLE, 'worker restarted after postMessage failure')
+        logger.warn('Usage scan worker postMessage failed; restarting worker')
         reject(stableError(WORKER_UNAVAILABLE))
       }
     })
@@ -201,7 +288,7 @@ function createUsageScanWorkerRunner(options = {}) {
 
   /** 释放某个 fillRange 的窗口上下文；子进程没启动过就不为它启动 */
   runUsageScanInWorker.releaseWindow = (windowKey) => {
-    if (!child || !windowKey) return
+    if (disposed || !child || !windowKey) return
     try {
       child.postMessage({ type: 'releaseWindow', windowKey })
     } catch {
@@ -211,6 +298,8 @@ function createUsageScanWorkerRunner(options = {}) {
 
   /** 应用退出时释放：结束子进程，等待中的请求按失败了结，绝不冒充空数组 */
   runUsageScanInWorker.dispose = async () => {
+    if (disposed) return
+    disposed = true
     const current = child
     child = null
     failAllPending(WORKER_UNAVAILABLE, null)
@@ -228,6 +317,8 @@ function createUsageScanWorkerRunner(options = {}) {
 
 module.exports = {
   createUsageScanWorkerRunner,
+  createWorkerForkOptions,
+  pickWorkerProcessEnv,
   DEFAULT_TIMEOUT_MS,
   WORKER_UNAVAILABLE,
   WORKER_TIMEOUT,

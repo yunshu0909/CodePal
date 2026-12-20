@@ -15,6 +15,7 @@ import { tempDir } from '../helpers/tempDir.js'
 const require = createRequire(import.meta.url)
 const {
   createUsageScanWorkerRunner,
+  createWorkerForkOptions,
 } = require('../../electron/services/usageScanWorkerClient')
 const {
   createUsageScanRequestHandler,
@@ -236,13 +237,138 @@ describe('用量扫描 worker 客户端', () => {
     })
   })
 
-  it('dispose：等待中的请求 reject 而不是静默成功，子进程被杀掉', async () => {
+  it('dispose：等待中的请求 reject 并标记 disposed，子进程被杀掉，之后不再 fork', async () => {
     const child = makeFakeChild()
-    const run = createUsageScanWorkerRunner({ forkFn: () => child, timeoutMs: 1000 })
+    const forkFn = vi.fn(() => child)
+    const run = createUsageScanWorkerRunner({ forkFn, timeoutMs: 1000 })
     const pending = run(request())
+    const pendingRejected = expect(pending).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_UNAVAILABLE', disposed: true })
     await run.dispose()
-    await expect(pending).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_UNAVAILABLE' })
+    await pendingRejected
     expect(child.kill).toHaveBeenCalled()
+    await expect(run(request())).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_UNAVAILABLE', disposed: true })
+    expect(forkFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('启动子进程用最小环境白名单：fork 收到的 env 不含白名单外的密钥变量', () => {
+    const forkOptions = createWorkerForkOptions({
+      PATH: '/usr/bin',
+      HOME: '/home/u',
+      TMPDIR: '/tmp',
+      LANG: 'zh_CN.UTF-8',
+      CLAUDE_CONFIG_DIR: '/cfg/claude',
+      CODEX_HOME: '/cfg/codex',
+      MINIMAX_DATA_DIR: '/cfg/minimax',
+      CODEPAL_REVIEW_CANARY_KEY: 'canary-value-not-real',
+      ANTHROPIC_API_KEY: 'sk-secret',
+      OPENAI_API_KEY: 'sk-other',
+      NODE_OPTIONS: '--inspect',
+    })
+    expect(forkOptions.serviceName).toBe('usage-scan')
+    expect(forkOptions.env).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/home/u',
+      TMPDIR: '/tmp',
+      LANG: 'zh_CN.UTF-8',
+      CLAUDE_CONFIG_DIR: '/cfg/claude',
+      CODEX_HOME: '/cfg/codex',
+      MINIMAX_DATA_DIR: '/cfg/minimax',
+    })
+    expect(forkOptions.env).not.toHaveProperty('CODEPAL_REVIEW_CANARY_KEY')
+    expect(forkOptions.env).not.toHaveProperty('ANTHROPIC_API_KEY')
+    expect(JSON.stringify(forkOptions.env)).not.toContain('canary-value-not-real')
+  })
+
+  it('超时杀掉子进程时，同一子进程上的其他在途请求一并 reject 并清理计时器', async () => {
+    const child = makeFakeChild()
+    const forkFn = vi.fn(() => child)
+    const timers = new Map()
+    let nextTimerId = 0
+    const setTimeoutFn = vi.fn((fn, ms) => {
+      nextTimerId += 1
+      timers.set(nextTimerId, { fn, ms })
+      return nextTimerId
+    })
+    const clearTimeoutFn = vi.fn((id) => { timers.delete(id) })
+    const run = createUsageScanWorkerRunner({
+      forkFn,
+      timeoutMs: 25,
+      setTimeoutFn,
+      clearTimeoutFn,
+      logger: { warn: vi.fn() },
+    })
+
+    const first = run(request({ windowKey: 'w1' }))
+    const second = run(request({ windowKey: 'w2' }))
+    const firstRejected = expect(first).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_TIMEOUT' })
+    const secondRejected = expect(second).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_UNAVAILABLE' })
+    expect(timers.size).toBe(2)
+    const [firstTimerId, firstTimer] = [...timers.entries()][0]
+    timers.delete(firstTimerId)
+    firstTimer.fn()
+
+    await firstRejected
+    await secondRejected
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    expect(timers.size).toBe(0)
+  })
+
+  it('发消息异常杀掉旧子进程时，同一子进程上的其他在途请求一并 reject 且日志不泄漏原始路径', async () => {
+    const child = makeFakeChild()
+    let calls = 0
+    child.postMessage.mockImplementation(() => {
+      calls += 1
+      if (calls === 2) throw new Error('ipc broken at /secret/ipc/path')
+    })
+    const forkFn = vi.fn(() => child)
+    const timers = new Map()
+    let nextTimerId = 0
+    const setTimeoutFn = vi.fn((fn, ms) => {
+      nextTimerId += 1
+      timers.set(nextTimerId, { fn, ms })
+      return nextTimerId
+    })
+    const clearTimeoutFn = vi.fn((id) => { timers.delete(id) })
+    const logger = { warn: vi.fn() }
+    const run = createUsageScanWorkerRunner({
+      forkFn,
+      timeoutMs: 25,
+      setTimeoutFn,
+      clearTimeoutFn,
+      logger,
+    })
+
+    const first = run(request({ windowKey: 'w1' }))
+    const firstRejected = expect(first).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_UNAVAILABLE' })
+    const second = run(request({ windowKey: 'w2' }))
+    const secondRejected = expect(second).rejects.toMatchObject({ code: 'USAGE_SCAN_WORKER_UNAVAILABLE' })
+    await firstRejected
+    await secondRejected
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    expect(timers.size).toBe(0)
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('/secret/ipc/path')
+  })
+
+  it('子进程原始错误写日志前脱敏：只记稳定错误码，不记路径和原文', async () => {
+    const child = makeFakeChild()
+    const errors = [
+      { code: 'EACCES', message: 'EACCES: open /home/u/.claude/secret-project/file.jsonl permission denied' },
+      { code: null, message: 'raw /secret/other/file denied' },
+    ]
+    child.postMessage.mockImplementation((message) => {
+      child.emit('message', { id: message.id, ok: false, error: errors.shift() })
+    })
+    const logger = { warn: vi.fn() }
+    const run = createUsageScanWorkerRunner({ forkFn: () => child, logger })
+
+    await expect(run(request())).rejects.toMatchObject({ code: 'EACCES' })
+    await expect(run(request())).rejects.toMatchObject({ message: 'raw /secret/other/file denied' })
+    const logged = logger.warn.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('EACCES')
+    expect(logged).toContain('UNKNOWN')
+    expect(logged).not.toContain('secret-project')
+    expect(logged).not.toContain('/secret/other')
+    expect(logged).not.toContain('permission denied')
   })
 })
 
