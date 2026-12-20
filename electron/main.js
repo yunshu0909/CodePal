@@ -53,6 +53,7 @@ const { createSharedUsageStatistics } = require('./services/sharedUsageStatistic
 const { createUsageStatisticsScheduler } = require('./services/usageStatisticsScheduler')
 const { configureSharedStatistics } = require('./services/dailySummaryService')
 const { createPlanUsageQuery, createUnassignedQuery, getEffectivePricing } = require('./services/plan/planUsageService')
+const { createPlanHistory } = require('./services/plan/planHistoryService')
 const { createPlanCatalogService } = require('./services/plan/planCatalogService')
 const { readKeyHints } = require('./services/plan/keyHints')
 const { createPlanPriceOverrideService } = require('./services/plan/planPriceOverrideService')
@@ -103,6 +104,7 @@ const planService = {
 // 各渠道当前 key 的尾 4 位（只作提示，不当历史归属的证据）；原文不出主进程
 planService.keyHints = () => readKeyHints()
 planService.unassigned = createUnassignedQuery({ statistics: usageStatistics, catalog: planCatalog, pricingFn: planPricing })
+planService.history = createPlanHistory({ ledger: planLedger, catalog: planCatalog, statistics: usageStatistics, pricingFn: planPricing })
 registerPlanHandlers({ ipcMain, service: planService })
 const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistics,getCycles:async()=>{
   const cycles=[]

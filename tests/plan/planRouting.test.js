@@ -244,3 +244,180 @@ describe('Astra 第 2 轮', () => {
     expect(routeRecord(rec('dsh', 'deepseek-v4-pro'), plans).planId).toBe('p-bbbb00001')
   })
 })
+
+describe('没算进订阅的原因（接口 D）', () => {
+  const reasonPlans = () => [
+    plan('claude', 'claude'),
+    plan('codex', 'codex'),
+    plan('p-zhipu0001', 'zhipu'),
+    plan('p-zhipu0002', 'zhipu'),
+  ]
+  it('P-08 五种原因都能出现：no-plan / explicit-only / needs-provider / tie / payg；命中套餐没有 reason', () => {
+    const plans = reasonPlans()
+    expect(routeRecord(rec('dsh', 'deepseek-flash', { provider: 'deepseek-official' }), plans)).toMatchObject({
+      status: 'unassigned',
+      reason: 'no-plan',
+    })
+    expect(routeRecord(rec('codepal', 'glm-5.3'), plans)).toMatchObject({ status: 'ambiguous', reason: 'explicit-only' })
+    expect(routeRecord(rec('dsh', 'deepseek-v4-pro'), plans)).toMatchObject({ status: 'ambiguous', reason: 'needs-provider' })
+    expect(routeRecord(rec('claude', 'glm-5.3'), plans)).toMatchObject({ status: 'ambiguous', reason: 'tie' })
+    expect(routeRecord(rec('codex', 'gpt-6-astra', { provider: 'openai' }), plans, [{ source: 'codex', provider: 'openai' }])).toMatchObject({
+      planId: null,
+      status: 'payg',
+      reason: 'payg',
+    })
+    expect(routeRecord(rec('claude', 'claude-opus-5-5'), plans).reason).toBeUndefined()
+  })
+
+  it('P-08 routeRecords 给分不清/未归的记录带 reason；按量付费进 unassigned', () => {
+    const plans = reasonPlans()
+    const out = routeRecords(
+      [
+        rec('claude', 'claude-opus-5-5'),
+        rec('dsh', 'deepseek-flash', { provider: 'deepseek-official' }),
+        rec('codex', 'gpt-6-astra', { provider: 'openai' }),
+        rec('codepal', 'glm-5.3'),
+        rec('dsh', 'deepseek-v4-pro'),
+        rec('claude', 'glm-5.3'),
+      ],
+      plans,
+      [{ source: 'codex', provider: 'openai' }],
+    )
+    expect(out.byPlan.get('claude')).toHaveLength(1)
+    expect(out.byPlan.get('claude')[0].reason).toBeUndefined()
+    expect(out.unassigned.map((r) => [r.channel, r.reason])).toEqual([
+      ['dsh:deepseek-official', 'no-plan'],
+      ['codex:openai', 'payg'],
+    ])
+    expect(out.ambiguous.map((r) => [r.channel, r.reason])).toEqual([
+      ['codepal:zhipu', 'explicit-only'],
+      ['dsh:deepseek', 'needs-provider'],
+      ['claude:zhipu', 'tie'],
+    ])
+  })
+
+  it('P-08 按量付费匹配同 pinned：有原始供应商比原始，没有比家族', () => {
+    const plans = [plan('p-zhipu0001', 'zhipu'), plan('codex', 'codex')]
+    const raw = rec('zcode', 'glm-5.3', { provider: 'zhipu-api' })
+    expect(routeRecord(raw, plans).planId).toBe('p-zhipu0001')
+    expect(routeRecord(raw, plans, [{ source: 'zcode', provider: 'zhipu-api' }])).toMatchObject({ status: 'payg', reason: 'payg' })
+    expect(routeRecord(raw, plans, [{ source: 'zcode', provider: 'zhipu' }]).planId).toBe('p-zhipu0001')
+    const old = rec('dsh', 'deepseek-v4-pro')
+    expect(routeRecord(old, plans, [{ source: 'dsh', provider: 'deepseek' }])).toMatchObject({ status: 'payg', reason: 'payg' })
+    expect(routeRecord(old, plans, [{ source: 'dsh', provider: 'deepseek-official' }]).status).not.toBe('payg')
+  })
+
+  it('P-08 未归套餐和待确认每行带 reason，payg 行进 unassigned；同一渠道不同原因分两行', async () => {
+    const plans = reasonPlans()
+    const catalog = {
+      list: () => ({ schemaVersion: 1, plans, payg: [{ source: 'codex', provider: 'openai' }] }),
+    }
+    const records = [
+      rec('claude', 'claude-opus-5-5'),
+      rec('dsh', 'deepseek-flash', { provider: 'deepseek-official' }),
+      rec('codex', 'gpt-6-astra', { provider: 'openai' }),
+      rec('dsh', 'deepseek-v4-pro'),
+      rec('codepal', 'glm-5.3'),
+      rec('claude', 'glm-5.3'),
+    ]
+    const statistics = { getRangeRecords: vi.fn(async () => ({ records, pending: false, failedSources: [], legacyDays: [], presentSources: [], cutoff: '2026-12-19T00:00:00.000Z', revision: 1 })) }
+    const pricing = { exchangeRate: 7, models: {}, aliases: {} }
+    const out = await createUnassignedQuery({ statistics, catalog, pricingFn: () => pricing })({ start: '2026-12-01', end: '2026-12-20' })
+    expect(out.unassigned.map((r) => [r.channel, r.reason]).sort()).toEqual([
+      ['codex:openai', 'payg'],
+      ['dsh:deepseek-official', 'no-plan'],
+    ])
+    expect(out.ambiguous.map((r) => [r.channel, r.reason]).sort()).toEqual([
+      ['claude:zhipu', 'tie'],
+      ['codepal:zhipu', 'explicit-only'],
+      ['dsh:deepseek', 'needs-provider'],
+    ])
+    expect([...out.unassigned, ...out.ambiguous].every((r) => typeof r.reason === 'string')).toBe(true)
+
+    const tiePlans = [
+      { id: 'p-tie000001', routes: [{ source: 'codepal', provider: 'zhipu', modelPrefix: 'glm-5' }] },
+      { id: 'p-tie000002', routes: [{ source: 'codepal', provider: 'zhipu', modelPrefix: 'glm-5' }] },
+    ]
+    const tieStats = {
+      getRangeRecords: vi.fn(async () => ({
+        records: [
+          rec('codepal', 'glm-5.3', { provider: 'zhipu' }),
+          rec('codepal', 'glm-4', { provider: 'zhipu' }),
+        ],
+        pending: false,
+        failedSources: [],
+        legacyDays: [],
+        presentSources: [],
+        cutoff: '2026-12-19T00:00:00.000Z',
+        revision: 1,
+      })),
+    }
+    const split = await createUnassignedQuery({
+      statistics: tieStats,
+      catalog: { list: () => ({ schemaVersion: 1, plans: tiePlans }) },
+      pricingFn: () => pricing,
+    })({ start: '2026-12-01', end: '2026-12-20' })
+    expect(split.ambiguous.map((r) => [r.channel, r.reason]).sort()).toEqual([
+      ['codepal:zhipu', 'explicit-only'],
+      ['codepal:zhipu', 'tie'],
+    ])
+  })
+
+  it('P-08 设了按量付费的来源不进套餐查询', async () => {
+    const plans = [plan('codex', 'codex')]
+    const catalog = { list: () => ({ schemaVersion: 1, plans, payg: [{ source: 'codex', provider: 'openai' }] }) }
+    const statistics = {
+      getRangeRecords: vi.fn(async () => ({
+        records: [rec('codex', 'gpt-6-astra', { provider: 'openai' })],
+        pending: false,
+        failedSources: [],
+        legacyDays: [],
+        presentSources: ['codex'],
+        cutoff: '2026-12-19T00:00:00.000Z',
+        revision: 1,
+      })),
+    }
+    const daily = createPlanDailySummaryService({ statistics, catalog })
+    expect((await daily.query('codex', { start: '2026-12-01', end: '2027-01-01' })).records).toEqual([])
+  })
+})
+
+describe('按量付费存储（接口 E）', () => {
+  const memoryStore = (initial) => {
+    const data = new Map(initial ? [['planCatalogV1', structuredClone(initial)]] : [])
+    return { get: (k) => structuredClone(data.get(k)), set: async (k, v) => data.set(k, structuredClone(v)) }
+  }
+  it('P-08 设按量付费：加入并去重，去掉所有卡同一来源的手动指定；取消移除', async () => {
+    let n = 0
+    const c = createPlanCatalogService({ store: memoryStore(), idFn: () => `p-payg000${++n}` })
+    await c.add({ templateId: 'google' })
+    await c.assign('codex', { source: 'dsh', provider: 'deepseek' })
+    await c.assign('p-payg0001', { source: 'dsh', provider: 'deepseek-official' })
+    const out = await c.setPayg('dsh', 'deepseek-official', true)
+    expect(out.payg).toEqual([{ source: 'dsh', provider: 'deepseek-official' }])
+    for (const p of out.plans) expect(p.routes.some((r) => r.pinned && r.source === 'dsh')).toBe(false)
+    await c.setPayg('dsh', 'deepseek-official', true)
+    expect(c.list().payg).toEqual([{ source: 'dsh', provider: 'deepseek-official' }])
+    await c.setPayg('dsh', 'deepseek-official', false)
+    expect(c.list().payg).toEqual([])
+  })
+  it('P-08 归到某订阅时自动从按量付费里去掉同一来源', async () => {
+    const c = createPlanCatalogService({ store: memoryStore() })
+    await c.setPayg('dsh', 'deepseek-official', true)
+    await c.setPayg('codex', 'openai', true)
+    await c.assign('codex', { source: 'dsh', provider: 'deepseek' })
+    expect(c.list().payg).toEqual([{ source: 'codex', provider: 'openai' }])
+    expect(c.list().plans.find((p) => p.id === 'codex').routes.some((r) => r.pinned && r.source === 'dsh')).toBe(true)
+  })
+  it('P-08 旧清单没有 payg 字段照常读；坏 payg 拒绝', async () => {
+    const old = {
+      schemaVersion: 1,
+      plans: [{ id: 'claude', templateId: 'claude', name: 'Claude Code', currency: 'USD', routes: [{ source: 'claude', provider: 'anthropic' }] }],
+    }
+    const c = createPlanCatalogService({ store: memoryStore(old) })
+    expect(c.list().payg).toBeUndefined()
+    expect(() => createPlanCatalogService({ store: memoryStore({ ...old, payg: [{ source: 'nope' }] }) }).list()).toThrow('INVALID_CATALOG')
+    expect(() => createPlanCatalogService({ store: memoryStore({ ...old, payg: [{ source: 'dsh', provider: 'bad provider!' }] }) }).list()).toThrow('INVALID_CATALOG')
+    await expect(createPlanCatalogService({ store: memoryStore() }).setPayg('nope', undefined, true)).rejects.toThrow('INVALID_ROUTES')
+  })
+})

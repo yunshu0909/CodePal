@@ -181,25 +181,31 @@ function createUnassignedQuery({ statistics, catalog, pricingFn = getEffectivePr
   const { routeRecords } = require('./planRouting');
   return async ({ start, end }) => {
     const range = await statistics.getRangeRecords(start, end);
-    const plans = catalog.list().plans;
-    const routed = routeRecords(range.records, plans);
+    const catalogSnapshot = catalog.list();
+    const plans = catalogSnapshot.plans;
+    const routed = routeRecords(range.records, plans, catalogSnapshot.payg);
     const pricing = pricingFn();
     const group = async records => {
+      // 按渠道 + 没算进订阅的原因分组（同一渠道不同原因各算一行）
       const byChannel = new Map();
       for (const record of records) {
-        const list = byChannel.get(record.channel) || [];
-        list.push(record);
-        byChannel.set(record.channel, list);
+        const key = `${record.channel}|${record.reason || ''}`;
+        let bucket = byChannel.get(key);
+        if (!bucket) {
+          bucket = { channel: record.channel, reason: record.reason, records: [] };
+          byChannel.set(key, bucket);
+        }
+        bucket.records.push(record);
       }
       const rows = [];
-      for (const [channel, list] of byChannel) {
+      for (const { channel, reason, records: list } of byChannel.values()) {
         const costs = await aggregatePlanCosts('routed', list, pricing, { routed: true });
         const tokens = list.reduce((sum, r) => sum + safeToken(r.input) + safeToken(r.output) + safeToken(r.cacheRead) + safeToken(r.cacheCreate), 0);
         if (!tokens) continue;
         const [source, provider] = channel.split(':');
-        rows.push({ channel, source, provider, tokens, total: costs.total, models: costs.models, missingCount: costs.missingCount });
+        rows.push({ channel, source, provider, tokens, total: costs.total, models: costs.models, missingCount: costs.missingCount, reason });
       }
-      return rows.sort((a, b) => b.tokens - a.tokens || a.channel.localeCompare(b.channel));
+      return rows.sort((a, b) => b.tokens - a.tokens || a.channel.localeCompare(b.channel) || String(a.reason).localeCompare(String(b.reason)));
     };
     return {
       unassigned: await group(routed.unassigned),

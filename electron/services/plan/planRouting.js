@@ -122,13 +122,28 @@ function ruleMatches(rule, channel, key) {
 }
 
 /**
+ * 记录的渠道和按量付费里某一项是否精确匹配：同 pinned 的规则——有原始标识比原始标识，没有比家族。
+ * @param {{source: string, provider?: string}} entry @param {object} channel @returns {boolean}
+ */
+function paygMatches(entry, channel) {
+  if (!entry || lower(entry.source) !== channel.source) return false
+  const want = lower(entry.provider)
+  if (!want) return true
+  return channel.raw ? channel.raw === want : channel.provider === want
+}
+
+/**
  * 一条记录归到哪。
+ * - reason：命中套餐无；未归套餐 no-plan；待确认分 explicit-only / needs-provider / tie；按量付费 payg。
  * @param {object} record 带 source 的用量记录
  * @param {Array<{id: string, routes: Array<object>}>} plans 按界面顺序
- * @returns {{planId: string|null, status: 'plan'|'unassigned'|'ambiguous', channel: object}}
+ * @param {Array<{source: string, provider?: string}>} [payg] 按量付费渠道（不进任何套餐）
+ * @returns {{planId: string|null, status: 'plan'|'unassigned'|'ambiguous'|'payg', channel: object, reason?: string}}
  */
-function routeRecord(record, plans) {
+function routeRecord(record, plans, payg) {
   const channel = channelOf(record)
+  if (Array.isArray(payg) && payg.some((entry) => paygMatches(entry, channel)))
+    return { planId: null, status: 'payg', channel, reason: 'payg' }
   const key = modelKey(record?.model)
   let best = 0
   let winners = []
@@ -141,11 +156,13 @@ function routeRecord(record, plans) {
     } else if (score && score === best) winners.push(plan.id)
   }
   if (winners.length === 1) return { planId: winners[0], status: 'plan', channel }
-  if (winners.length > 1) return { planId: null, status: 'ambiguous', channel }
+  if (winners.length > 1) return { planId: null, status: 'ambiguous', channel, reason: 'tie' }
   // 分不清的：没人点名就进待确认，不计入按量合计（1-5）
-  if (EXPLICIT_ONLY_SOURCES.has(channel.source) && channel.provider !== 'anthropic') return { planId: null, status: 'ambiguous', channel }
-  if (channel.inferred && NEEDS_PROVIDER_SOURCES.has(channel.source)) return { planId: null, status: 'ambiguous', channel }
-  return { planId: null, status: 'unassigned', channel }
+  if (EXPLICIT_ONLY_SOURCES.has(channel.source) && channel.provider !== 'anthropic')
+    return { planId: null, status: 'ambiguous', channel, reason: 'explicit-only' }
+  if (channel.inferred && NEEDS_PROVIDER_SOURCES.has(channel.source))
+    return { planId: null, status: 'ambiguous', channel, reason: 'needs-provider' }
+  return { planId: null, status: 'unassigned', channel, reason: 'no-plan' }
 }
 
 /** @param {object} channel @returns {string} 渠道键：来源:供应商（有原始标识用原始标识） */
@@ -154,15 +171,20 @@ const channelKey = (channel) => `${channel.source}:${channel.raw || channel.prov
 /**
  * @param {Array<object>} records
  * @param {Array<{id: string, routes: Array<object>}>} plans
+ * @param {Array<{source: string, provider?: string}>} [payg]
  * @returns {{byPlan: Map<string, Array<object>>, unassigned: Array<object>, ambiguous: Array<object>}}
  */
-function routeRecords(records, plans) {
+function routeRecords(records, plans, payg) {
   const byPlan = new Map((plans || []).map((plan) => [plan.id, []]))
   const unassigned = []
   const ambiguous = []
   for (const record of records || []) {
-    const routed = routeRecord(record, plans)
-    const tagged = { ...record, channel: channelKey(routed.channel) }
+    const routed = routeRecord(record, plans, payg)
+    const tagged = {
+      ...record,
+      channel: channelKey(routed.channel),
+      ...(routed.reason ? { reason: routed.reason } : {}),
+    }
     if (routed.status === 'plan') byPlan.get(routed.planId).push(tagged)
     else if (routed.status === 'ambiguous') ambiguous.push(tagged)
     else unassigned.push(tagged)

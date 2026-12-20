@@ -14,7 +14,8 @@ function createPlanDailySummaryService({ statistics, catalog } = {}) {
   if (!catalog) return { query: (planId, cycle) => statistics.getPlanTokens(planId, cycle) }
   return {
     async query(planId, cycle) {
-      const plans = catalog.list().plans
+      const catalogSnapshot = catalog.list()
+      const plans = catalogSnapshot.plans
       const plan = plans.find((p) => p.id === planId)
       if (!plan) throw Error('INVALID_PLAN')
       const range = await statistics.getRangeRecords(cycle.start, cycle.end)
@@ -24,7 +25,7 @@ function createPlanDailySummaryService({ statistics, catalog } = {}) {
       if (range.failedSources.some((id) => relevant.includes(id))) throw Error('SOURCE_FAILED')
       // 只有旧总数的日子分不出渠道：用到旧账三家的套餐算不了，只用新来源的套餐照常
       if (range.legacyDays.length && relevant.some((id) => LEGACY_COVERED.includes(id))) throw Error('SOURCE_UNVERIFIABLE')
-      const routed = routeRecords(range.records, plans)
+      const routed = routeRecords(range.records, plans, catalogSnapshot.payg)
       return {
         records: routed.byPlan.get(planId) || [],
         routed: true,
@@ -46,7 +47,8 @@ function createPlanDailySummaryService({ statistics, catalog } = {}) {
 function createPlanEarliest({ statistics, catalog, nowFn = () => new Date() }) {
   return async (planId) => {
     if (planId === 'claude' || planId === 'codex') return statistics.getSourceEarliestDate(planId)
-    const plans = catalog.list().plans
+    const catalogSnapshot = catalog.list()
+    const plans = catalogSnapshot.plans
     if (!plans.some((p) => p.id === planId)) return null
     const start = await statistics.getEarliestDate()
     if (!start) return null
@@ -55,7 +57,7 @@ function createPlanEarliest({ statistics, catalog, nowFn = () => new Date() }) {
     if (start >= end) return null
     const range = await statistics.getRangeRecords(start, end)
     let first = null
-    for (const record of routeRecords(range.records, plans).byPlan.get(planId) || []) {
+    for (const record of routeRecords(range.records, plans, catalogSnapshot.payg).byPlan.get(planId) || []) {
       const time = Date.parse(record.timestamp)
       if (Number.isFinite(time) && (first === null || time < first)) first = time
     }

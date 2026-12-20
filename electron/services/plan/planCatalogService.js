@@ -10,6 +10,7 @@ const { randomUUID } = require('node:crypto')
 const CATALOG_KEY = 'planCatalogV1'
 const MAX_PLANS = 24
 const MAX_ROUTES = 12
+const MAX_PAYG = 64
 // 归档：有账本周期的永远留着（加回来才接得上），没周期的只留最近 24 张
 const MAX_ARCHIVED = 200
 
@@ -61,6 +62,23 @@ function cleanRoute(route) {
   return out.source || out.provider || out.modelPrefix ? out : null
 }
 
+/**
+ * 按量付费渠道：只要来源，可选供应商（具体标识或家族）。
+ * @param {unknown} entry
+ * @returns {{source: string, provider?: string}|null}
+ */
+function cleanPayg(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+  if (!SOURCE_IDS.includes(entry.source)) return null
+  const out = { source: entry.source }
+  if (entry.provider !== undefined) {
+    const provider = shortText(entry.provider, 64).toLowerCase()
+    if (!provider || !/^[a-z0-9._/-]+$/.test(provider)) return null
+    out.provider = provider
+  }
+  return out
+}
+
 /** @returns {object} 升级前的默认清单 */
 function defaultCatalog() {
   return {
@@ -87,6 +105,11 @@ function checkCatalog(stored) {
         !Array.isArray(plan.routes) || plan.routes.some((route) => !cleanRoute(route))) throw Error('INVALID_CATALOG')
       ids.add(plan.id)
     }
+  }
+  // 按量付费渠道（旧清单没有这个字段照常读）
+  if (stored.payg !== undefined) {
+    if (!Array.isArray(stored.payg) || stored.payg.length > MAX_PAYG) throw Error('INVALID_CATALOG')
+    for (const entry of stored.payg) if (!cleanPayg(entry)) throw Error('INVALID_CATALOG')
   }
   return stored
 }
@@ -192,9 +215,35 @@ function createPlanCatalogService({ store, idFn = () => 'p-' + randomUUID().repl
       for (const plan of catalog.plans) plan.routes = plan.routes.filter((r) => !same(r))
       if (target.routes.length >= MAX_ROUTES) throw Error('INVALID_ROUTES')
       target.routes.push(clean)
+      // 归到某订阅时自动从按量付费里去掉同一来源
+      if (Array.isArray(catalog.payg)) catalog.payg = catalog.payg.filter((entry) => entry.source !== clean.source)
+      return save(catalog)
+    }),
+    /**
+     * 「归到… → 按量付费」：加到 payg 并去掉所有卡同一来源的手动指定；取消时移除。
+     * @param {string} source @param {string|undefined} provider @param {boolean} payg @returns {Promise<object>}
+     */
+    setPayg: (source, provider, payg) => serialize(async () => {
+      const catalog = load()
+      const clean = cleanPayg(provider === undefined ? { source } : { source, provider })
+      if (!clean || typeof payg !== 'boolean') throw Error('INVALID_ROUTES')
+      const current = Array.isArray(catalog.payg) ? catalog.payg : []
+      let next
+      if (payg) {
+        const exists = current.some((entry) => entry.source === clean.source && (entry.provider || '') === (clean.provider || ''))
+        next = exists ? current : [...current, clean]
+        for (const plan of catalog.plans)
+          plan.routes = plan.routes.filter((r) => !(r.pinned && r.source === clean.source && !r.modelPrefix))
+      } else {
+        next = current.filter((entry) => {
+          if (entry.source !== clean.source) return true
+          return Boolean(clean.provider) && Boolean(entry.provider) && entry.provider !== clean.provider
+        })
+      }
+      if (catalog.payg !== undefined || next.length) catalog.payg = next
       return save(catalog)
     }),
   }
 }
 
-module.exports = { CATALOG_KEY, TEMPLATES, SOURCE_IDS, validPlanIdShape, cleanRoute, defaultCatalog, createPlanCatalogService }
+module.exports = { CATALOG_KEY, TEMPLATES, SOURCE_IDS, validPlanIdShape, cleanRoute, cleanPayg, defaultCatalog, createPlanCatalogService }
