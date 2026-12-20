@@ -121,8 +121,6 @@ const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistic
   }
   return {cycles,preheatCycles}
 },onError:()=>console.warn('[usage-statistics] background update failed')})
-// 启动即开始统计采样钟（含预热读缓存），让窗口加载前就发布已含全部账本周期的快照
-void usageScheduler.start()
 usageStatistics.subscribe(snapshot=>{
   for(const window of BrowserWindow.getAllWindows()){if(!window.isDestroyed()){try{window.webContents.send('usage-statistics:changed',snapshot)}catch{/* Window may close during a batch. */}}}
 })
@@ -181,6 +179,8 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // 统计采样钟（含预热读缓存）在 app ready 后再启动：避免在 ready 前调用 utilityProcess.fork 等 Electron API
+  void usageScheduler.start()
   // 应用菜单（「关于 CodePal」走应用内关于窗口）与开发时的 Dock 图标
   installAppMenu({ app, getMainWindow: () => mainWindow })
   applyDevDockIcon(app)

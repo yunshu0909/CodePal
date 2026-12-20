@@ -714,3 +714,21 @@ it('3.0.2 冷启动：预热读全部周期，但 tick 后的补填仍只补每�
   expect(scannedStartDays.length).toBeGreaterThan(0)
   expect(scannedStartDays.every((key) => key >= '2026-09-01')).toBe(true)
 })
+
+
+it('getPublishedRangeVersion 读已发布快照逐日版本：日条目更新后版本变化，缺日返回 null', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start) => [rec('gpt-6-astra', 10, start.getTime() + 3600000)])
+  const service = h.make()
+  await service.ensureRange('2026-09-16', '2026-09-18')
+  const before = service.getPublishedRangeVersion('2026-09-16', '2026-09-18')
+  expect(typeof before).toBe('string')
+  expect(before).toContain('2026-09-16@')
+  expect(service.getPublishedRangeVersion('2026-09-15', '2026-09-16')).toBeNull()
+
+  h.setNow('2026-09-17T04:05:00Z')
+  h.setScan(async (id, start) => [rec('gpt-6-astra', 11, start.getTime() + 3600000)])
+  await service.ensureRange('2026-09-16', '2026-09-17', { force: true })
+  const after = service.getPublishedRangeVersion('2026-09-16', '2026-09-17')
+  expect(after).not.toBe(before.split('|').find((part) => part.startsWith('2026-09-16@')))
+})

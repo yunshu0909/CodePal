@@ -926,6 +926,30 @@ scans = 0,
     }
   }
   /**
+   * 一段日期在已发布快照里的条目版本（只读内存，不读盘、不写 days）。
+   * 订阅往期缓存用它判断这段已结束周期的数据有没有变；缺任何一天就返回 null（调用方不走缓存）。
+   * @param {string} start 含 @param {string} end 不含
+   * @returns {string|null} 各天 key@revision@cutoff 拼接
+   */
+  function getPublishedRangeVersion(start, end) {
+    const snap = published
+    if (!snap.cutoff || !validDay(start) || !validDay(end) || end <= start) return null
+    let keys
+    try {
+      keys = dates(start, end, new Date(snap.cutoff))
+    } catch {
+      return null
+    }
+    if (!keys.length) return null
+    const parts = []
+    for (const key of keys) {
+      const entry = snap.days.get(key)
+      if (!entry) return null
+      parts.push(`${key}@${entry.revision ?? 0}@${entry.cutoff ?? ''}`)
+    }
+    return parts.join('|')
+  }
+  /**
    * 一段日期里所有来源的明细（套餐归属用）。每条带 source；同时报出哪些来源失败、哪些天只有旧总数。
    * @param {string} start 含 @param {string} end 不含
    * @returns {Promise<object>}
@@ -1093,6 +1117,7 @@ scans = 0,
     getCalendar,
     getPlanTokens,
     getRangeRecords,
+    getPublishedRangeVersion,
     getTodayAggregates,
     getEarliestDate: discover,
     getSourceEarliestDate,
