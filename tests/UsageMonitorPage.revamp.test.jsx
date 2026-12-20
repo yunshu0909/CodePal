@@ -585,7 +585,7 @@ describe('用量监测页改版', () => {
     expect(codexRow.querySelector('.uc-mrow-cost')).not.toHaveTextContent('$0')
   })
 
-  it('U-04 返工：部分缺价照旧写已知部分', async () => {
+  it('U-04 复审：部分缺价时当天/当月写已知部分，工具行只写缺价', async () => {
     const known = tokens(60e6)
     const gpt = tokens(10e6)
     const missing = tokens(30e6)
@@ -618,6 +618,8 @@ describe('用量监测页改版', () => {
     const claudeRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Claude Code')
     const codexRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Codex')
     expect(claudeRow.querySelector('.uc-mrow-cost')).toHaveTextContent('约 $240')
-    expect(codexRow.querySelector('.uc-mrow-cost')).toHaveTextContent('约 $100')
+    expect(codexRow).toHaveClass('uc-mrow--missing')
+    expect(codexRow.querySelector('.uc-mrow-cost')).toHaveTextContent('缺价')
+    expect(codexRow.querySelector('.uc-mrow-cost')).not.toHaveTextContent('$')
   })
 })

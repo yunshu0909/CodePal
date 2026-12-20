@@ -35,6 +35,7 @@
 .uc-page .uc-today-row--fail .uc-mrow-val {color:var(--fg-3)}
 .uc-page .uc-mrow--other {color:var(--fg-3)}
 .uc-page .uc-mrow--other .uc-mrow-cost {color:var(--fg-3)}
+.uc-page .uc-mrow--missing .uc-mrow-cost {color:var(--orange-fg)}
 .uc-page .uc-mix-rows {margin-top:10px;min-width:0}
 .uc-page .uc-empty-line {margin-top:12px;font-size:12px;line-height:16px;color:var(--fg-3)}
 
