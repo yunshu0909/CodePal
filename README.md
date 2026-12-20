@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.1-blue?style=flat-square" alt="version"></a>
+  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.2-blue?style=flat-square" alt="version"></a>
   <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1d1d1f?style=flat-square&logo=apple" alt="macOS Apple Silicon"></a>
   <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/Windows-x64-0a66e8?style=flat-square&logo=windows" alt="Windows x64"></a>
   <img src="https://img.shields.io/badge/%E7%BA%AF%E6%9C%AC%E6%9C%BA%E8%AF%BB%E5%8F%96-%E4%B8%8D%E4%B8%8A%E4%BC%A0-30a14e?style=flat-square" alt="纯本机读取">
@@ -201,7 +201,7 @@ CodePal/
 
 ## 版本与贡献
 
-当前版本：**v3.0.1**（2026-12-20）——完整历史见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases)。
+当前版本：**v3.0.2**（2026-12-20）——完整历史见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases)。
 
 CodePal 是作者自用驱动的项目，遵循「用 → 痛 → 解决 → 沉淀」。欢迎提交 Issue 反馈痛点；如需贡献代码，建议先开 Issue 沟通。
 

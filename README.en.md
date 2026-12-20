@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.1-blue?style=flat-square" alt="version"></a>
+  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.2-blue?style=flat-square" alt="version"></a>
   <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1d1d1f?style=flat-square&logo=apple" alt="macOS Apple Silicon"></a>
   <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/Windows-x64-0a66e8?style=flat-square&logo=windows" alt="Windows x64"></a>
   <img src="https://img.shields.io/badge/local--only-no%20upload-30a14e?style=flat-square" alt="Local-only">
@@ -199,7 +199,7 @@ CodePal/
 
 ## Releases & Contributing
 
-Latest version: **v3.0.1** (2026-12-20) — see [CHANGELOG.md](CHANGELOG.md) and [GitHub Releases](https://github.com/yunshu0909/CodePal/releases).
+Latest version: **v3.0.2** (2026-12-20) — see [CHANGELOG.md](CHANGELOG.md) and [GitHub Releases](https://github.com/yunshu0909/CodePal/releases).
 
 CodePal is dogfood-driven. Feel free to open an Issue if you run into a pain point or want to propose a PR.
 
