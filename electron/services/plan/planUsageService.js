@@ -15,19 +15,15 @@ const {
 const RATE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 const validRates = entry => entry && RATE_FIELDS.every(field => typeof entry[field] === 'number' && Number.isFinite(entry[field]) && entry[field] >= 0);
 const normalizeKey = name => String(name ?? '').toLowerCase().replace(/[\s.]+/g, '-');
-// 别名表键/目标都按归一化 key 查；返回别名目标对应的定价键
-const aliasTargetKey = (key, aliases) => {
-  if (!aliases || typeof aliases !== 'object') return null;
-  let target = aliases[key];
-  if (typeof target !== 'string' || !target.trim()) {
-    for (const [alias, value] of Object.entries(aliases)) {
-      if (normalizeKey(alias) === key && typeof value === 'string' && value.trim()) {
-        target = value;
-        break;
-      }
-    }
+// 别名表统一成「键已归一」的形状：过滤自填价和计费都查这一份，带点别名键也能命中
+const normalizeAliases = (aliases) => {
+  const out = {};
+  if (!aliases || typeof aliases !== 'object') return out;
+  for (const [alias, target] of Object.entries(aliases)) {
+    if (typeof target !== 'string' || !target.trim()) continue;
+    out[normalizeKey(alias)] = target.trim();
   }
-  return typeof target === 'string' && target.trim() ? normalizeKey(target.trim()) : null;
+  return out;
 };
 const beijingDay = timestamp => {
   const time = new Date(timestamp).getTime();
@@ -59,12 +55,14 @@ function getEffectivePricing(packaged = pricingRegistrySpec.packaged || pricingR
   } : packaged;
   const snapshot = structuredClone(merged);
   snapshot.models = { ...snapshot.models };
+  snapshot.aliases = normalizeAliases(snapshot.aliases);
   for (const [rawKey, rates] of Object.entries(overrides || {})) {
     if (!validRates(rates)) continue;
     const key = normalizeKey(rawKey);
     if (!key || (!snapshot.models[key]?.own && validRates(snapshot.models[key]))) continue;
     // 官方已用别名指向有价模型：自填项不再覆盖别名（存储记录保留，不删）
-    const targetKey = aliasTargetKey(key, snapshot.aliases);
+    const target = snapshot.aliases[key];
+    const targetKey = typeof target === 'string' && target.trim() ? normalizeKey(target.trim()) : null;
     if (targetKey && !snapshot.models[targetKey]?.own && validRates(snapshot.models[targetKey])) continue;
     snapshot.models[key] = {
       ...(snapshot.models[key]?.displayName ? { displayName: snapshot.models[key].displayName } : {}),
@@ -88,13 +86,14 @@ async function aggregatePlanCosts(planId, records, pricing, { routed = false } =
     resolveCanonicalName
   } = await import('../modelAlias.mjs');
   const keys = new Set(Object.keys(pricing.models || {}).map(normalizeModelKey));
+  const aliases = normalizeAliases(pricing.aliases);
   const merged = new Map(),
     excluded = new Map();
   for (const record of records || []) {
     if (!routed && record.source && record.source !== planId) continue;
     const raw = typeof record.model === 'string' ? record.model : 'unknown';
     const normalized = normalizeClaudeModelName(raw);
-    const canonical = resolveCanonicalName(normalized, pricing.aliases, keys);
+    const canonical = resolveCanonicalName(normalized, aliases, keys);
     const key = normalizeModelKey(canonical);
     const tokens = {
       input: safeToken(record.input),

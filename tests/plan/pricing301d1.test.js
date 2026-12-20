@@ -142,3 +142,43 @@ it('1-4 别名目标已有官方价时跳过自填价（存储不删）；用量
   expect(defensive.modelCosts.get('deepseek-flash')).toBeCloseTo(0.148692, 9)
   setPricingOverride(pricing)
 })
+
+
+it('1-4 别名键带点时过滤和计费用同一份归一别名表：跳过自填价后仍按官方价计费，两页合计 8.148692、missingCount 0', async () => {
+  const officialDeepseek = price(0.148692, { output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 })
+  const officialGpt = price(8, { output: 40, cacheRead: 0.4, cacheWrite: 10 })
+  const packaged = base(
+    { 'deepseek-v4-1-flash': officialDeepseek, 'gpt-6-3-astra': officialGpt },
+    { aliases: { 'deepseek-v4.1-flash-1220': 'deepseek-v4.1-flash' } }
+  )
+  const data = {}
+  const store = { get: (k) => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v) } }
+  const overrides = createPlanPriceOverrideService({ store })
+  overrides.set('deepseek-v4.1-flash-1220', price(9))
+  const snapshot = getEffectivePricing(packaged, undefined, overrides.list())
+  expect(snapshot.models['deepseek-v4-1-flash-1220']).toBeUndefined()
+  expect(overrides.list()['deepseek-v4-1-flash-1220'].input).toBe(9)
+  expect(snapshot.aliases['deepseek-v4-1-flash-1220']).toBe('deepseek-v4.1-flash')
+
+  const records = [
+    { timestamp: '2026-12-20T04:00:00Z', model: 'deepseek-v4.1-flash-1220', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0, source: 'dsh' },
+    { timestamp: '2026-12-20T04:00:00Z', model: 'gpt-6-3-astra', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0, source: 'codex' },
+  ]
+  const subscription = await aggregatePlanCosts('p-any', records, snapshot, { routed: true })
+  expect(subscription.missingCount).toBe(0)
+  expect(subscription.total).toBeCloseTo(8.148692, 9)
+  expect(subscription.models.find((m) => m.key === 'deepseek-v4-1-flash').cost).toBeCloseTo(0.148692, 9)
+
+  setPricingOverride(snapshot)
+  try {
+    const usage = calculateCosts([
+      { name: 'deepseek-v4.1-flash-1220', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 },
+      { name: 'gpt-6-3-astra', input: 1e6, output: 0, cacheRead: 0, cacheCreate: 0 },
+    ])
+    expect(usage.modelCosts.get('deepseek-v4.1-flash-1220')).toBeCloseTo(0.148692, 9)
+    expect(usage.totalCost).toBeCloseTo(8.148692, 9)
+    expect([...usage.modelCosts.values()].filter((cost) => cost === null)).toEqual([])
+  } finally {
+    setPricingOverride(pricing)
+  }
+})

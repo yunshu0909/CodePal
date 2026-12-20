@@ -28,7 +28,7 @@ const normalizedAliasesOf = (aliases) => {
   const out = {}
   for (const [alias, target] of Object.entries(aliases || {})) {
     if (typeof target !== 'string' || !target.trim()) continue
-    out[normalizeModelKeyShared(alias)] = normalizeModelKeyShared(target.trim())
+    out[normalizeModelKeyShared(alias)] = target.trim()
   }
   return out
 }
@@ -55,7 +55,8 @@ export function setPricingOverride(remotePricing) {
     // 自填项（own）只在模型本身和别名目标都没有官方有效价时生效
     if (entry?.own === true) {
       const normalizedKey = normalizeModelKeyShared(key)
-      const targetKey = normalizedAliases[normalizedKey]
+      const target = normalizedAliases[normalizedKey]
+      const targetKey = typeof target === 'string' ? normalizeModelKeyShared(target) : null
       if (officialKeys.has(normalizedKey) || (targetKey && officialKeys.has(targetKey))) continue
     }
     models[key] = entry
@@ -64,7 +65,8 @@ export function setPricingOverride(remotePricing) {
     ...pricingData,
     ...remotePricing,
     models,
-    aliases,
+    // 过滤和计费共用同一份「键已归一」的别名表
+    aliases: normalizedAliases,
   };
 }
 
