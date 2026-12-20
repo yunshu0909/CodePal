@@ -7,8 +7,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import usePopoverDismiss from '../../../hooks/usePopoverDismiss'
-import { currencySymbol } from '../planPresentation'
+import { currencySymbol, exchangeRateHint } from '../planPresentation'
 import { routeLabel, sourceLabel, providerLabel } from '../channels'
+import { getPricingExchangeRate } from '../../../store/costCalculator'
 
 const FAIL_TEXT = '没存上：写不进 CodePal 设置文件，填的数还在，可以再点一次'
 const parsePrice = (text) => (text.trim() === '' ? NaN : Number(text))
@@ -81,7 +82,7 @@ export default function PlanPricePopover({ name, plan, metadata, currency = 'USD
         ? `${sourceLabel(route.source)} · ${providerLabel(DEFAULT_PROVIDER[route.source])}`
         : routeLabel(route))).join('、')
     : '还没设渠道'
-  const hint = currency === 'CNY' ? '按人民币填；算比例时按 1 美元 = 6.73 元折算' : '按美元填'
+  const hint = currency === 'CNY' ? `按人民币填；${exchangeRateHint(getPricingExchangeRate())}` : '按美元填'
   return (
     <div
       className="plan-pop np-pop plan-pop--arrow plan-price-pop"
