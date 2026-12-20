@@ -2,7 +2,7 @@
 
 > 一个地方看清所有 AI 编程工具用了多少 Token、折合多少钱、订阅值不值。国外的 Claude Code、Codex、agy，国内的 ZCode、Kimi Code、MiniMax Code、dsh，以及智谱、Kimi、MiniMax、百炼、火山方舟、千帆等 Coding Plan 都能统计。
 
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/yunshu0909/CodePal/releases) [![Windows](https://img.shields.io/badge/Windows-x64-blue?logo=windows)](https://github.com/yunshu0909/CodePal/releases) [![version](https://img.shields.io/badge/version-v3.0.0-blue)](https://github.com/yunshu0909/CodePal/releases/latest) [![license](https://img.shields.io/badge/license-ISC-green)](#license)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/yunshu0909/CodePal/releases) [![Windows](https://img.shields.io/badge/Windows-x64-blue?logo=windows)](https://github.com/yunshu0909/CodePal/releases) [![version](https://img.shields.io/badge/version-v3.0.1-blue)](https://github.com/yunshu0909/CodePal/releases/latest) [![license](https://img.shields.io/badge/license-ISC-green)](#license)
 
 <p align="center">
   <img src="docs/images/usage.webp" width="860" alt="CodePal 用量监测：按月历看每天用了多少 Token">
