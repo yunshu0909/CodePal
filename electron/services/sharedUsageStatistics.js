@@ -310,12 +310,10 @@ scans = 0,
   }
   const enqueue = (fn) => {
     const result = tail.then(async () => {
-      try {
-        return await fn()
-      } finally {
-        // 队列任务结束（状态一致）时整体切换已发布快照；任务中途不改对外快照
-        publishSnapshot()
-      }
+      const value = await fn()
+      // 只在任务成功结束时整体切换已发布快照；任务失败保留上一份快照
+      publishSnapshot()
+      return value
     })
     tail = result.catch(() => {})
     return result
@@ -503,30 +501,40 @@ scans = 0,
   }
 
   // Legacy data has no reliable source split. Add only the separate background partition at read time.
-  function summaryOf(entry) {
+  function summaryOf(entry, cutoff = new Date(entry.cutoff)) {
+    const entryCutoff = Date.parse(entry.cutoff)
+    const effective = new Date(Math.min(entryCutoff, cutoff.getTime()))
+    // 合格日条目的记录本来都在 entry.cutoff 前；只有快照截止更早的陈旧日文件才需要过滤
+    const inCutoff = (records) =>
+      effective.getTime() < entryCutoff ? records.filter((r) => Date.parse(r.timestamp) < effective.getTime()) : records
     // 旧账只覆盖三家；补充来源的明细单独加上去，不被旧总数吞掉
-    const records = recordsOf(entry, entry.legacy ? sourceIds.filter(id => supplementary.has(id)) : sourceIds)
+    const records = inCutoff(recordsOf(entry, entry.legacy ? sourceIds.filter(id => supplementary.has(id)) : sourceIds))
     const added = buildDailySummary(
-      entry.date, aggregateByModel(records), aggregateByProject(records), new Date(entry.cutoff)
+      entry.date, aggregateByModel(records), aggregateByProject(records), effective
     )
     if (!entry.legacy) return added
     const merged = mergeDailySummaries([entry.legacy, added])
-    const result = buildDailySummary(entry.date, merged.models, merged.projects, new Date(entry.cutoff))
+    const result = buildDailySummary(entry.date, merged.models, merged.projects, effective)
     for (const field of ['total', 'input', 'output', 'cache']) {
       result.summary[field] = (entry.legacy.summary[field] || 0) + added.summary[field]
     }
     return result
   }
-  function projectDay(entry) {
+  function projectDay(entry, cutoff = null) {
+    const entryCutoff = Date.parse(entry.cutoff)
+    const effective = cutoff ? new Date(Math.min(entryCutoff, cutoff.getTime())) : new Date(entryCutoff)
+    const needsFilter = effective.getTime() < entryCutoff
+    const recordsInCutoff = (records) =>
+      needsFilter ? records.filter((r) => Date.parse(r.timestamp) < effective.getTime()) : records
     const failedSources = failedSourceEntries(entry)
     const status = dayFailed(entry) ? 'failed' : 'ready'
-    const summary = summaryOf(entry)
+    const summary = summaryOf(entry, effective)
     // 按工具分的 Token（用量页「按工具」看）；只有旧总数的日子，旧总数单列一项（不带 models）
     const sources = {}
     for (const id of entry.legacy ? sourceIds.filter((i) => supplementary.has(i)) : sourceIds) {
       const src = entry.sources[id]
       if (src?.status !== 'ready') continue
-      const models = modelsOf(src.records)
+      const models = modelsOf(recordsInCutoff(src.records))
       const total = Object.values(models).reduce((sum, model) => sum + model.total, 0)
       if (total > 0) sources[id] = { total, models }
     }
@@ -748,7 +756,7 @@ scans = 0,
         result.loading = true
         continue
       }
-      const day = projectDay(e)
+      const day = projectDay(e, snap.cutoff ? new Date(snap.cutoff) : null)
       result.days[key] = day
       processedDays++
       if (day.status === 'failed') {
@@ -770,9 +778,12 @@ scans = 0,
     if (retryDate && (!validDay(retryDate) || retryDate.slice(0, 7) !== month || retryDate > dayKey(nowFn())))
       throw Error('INVALID_DAY')
     if (!discovered) await discover()
-    const live = () => ({ days, cutoff: dataCutoff, revision })
-    const progressLive = () => onProgress?.(calendarSnapshot(month, taskId, live()))
-    progressListeners.add(progressLive)
+    // 任务进行中的进度只报计数、不带 data，半成品不能当完整数据给渲染层
+    const progressCounts = () => {
+      const snapshot = calendarSnapshot(month, taskId, { days, cutoff: dataCutoff, revision })
+      onProgress?.({ taskId: snapshot.taskId, processedDays: snapshot.processedDays, totalDays: snapshot.totalDays })
+    }
+    progressListeners.add(progressCounts)
     try {
       if (!retryDate && earliestDate) {
         const start = month + '-01' > earliestDate ? month + '-01' : earliestDate
@@ -786,7 +797,7 @@ scans = 0,
           return result.data
         }
       }
-      progressLive()
+      progressCounts()
       if (retryDate)
         await ensureRange(retryDate, nextDay(retryDate), { cutoff: new Date(dataCutoff || nowFn()), retry: true })
       else if (earliestDate) {
@@ -807,7 +818,7 @@ scans = 0,
       onProgress?.(finalSnap)
       return finalSnap.data
     } finally {
-      progressListeners.delete(progressLive)
+      progressListeners.delete(progressCounts)
     }
   }
   function projectPlanTokens(id, cycle, snap, keys, before, started) {

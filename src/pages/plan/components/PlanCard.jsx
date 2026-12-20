@@ -7,10 +7,10 @@
 import React, { useCallback, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import usePlanHistory from '../usePlanHistory'
-import { summarizePlanUsage } from '../usePlanMonthUsage'
+import { summarizePlanUsage, failedSourcesForPlan } from '../usePlanMonthUsage'
 import { formatToken } from '../../usage/calendarUtils'
 import {
-  buildPlanView, cycleMonthLabel, fallbackCycles, formatMultiplier, formatRange, monthDay, noFeePeriod
+  buildPlanView, cycleMonthLabel, failedLineText, fallbackCycles, formatMultiplier, formatRange, hasFeePlan, monthDay, noFeePeriod
 } from '../planPresentation'
 import PlanPricePopover from './PlanPricePopover'
 import MissingPricePopover from './MissingPricePopover'
@@ -37,7 +37,6 @@ export default function PlanCard({
   statsRevision = 0,
   priceRevision = 0,
   monthUsage = null,
-  monthLoading = false,
   onPriceSaved = null,
 }) {
   const history = usePlanHistory(planId, { version: plan?.version, revision, statsRevision, priceRevision })
@@ -59,9 +58,41 @@ export default function PlanCard({
   else cycles = fallbackCycles(plan, usage, currency)
 
   const period = noFeePeriod(plan, metadata, today)
-  const monthSummary = monthUsage
-    ? summarizePlanUsage(monthUsage, { ...plan, routes }, period.start, today)
+  const feePlan = hasFeePlan(plan)
+  const monthState = monthUsage && typeof monthUsage === 'object' && monthUsage.current ? monthUsage : null
+  const currentMonth = monthState?.current?.month || today.slice(0, 7)
+  const needsPreviousMonth = !feePlan && period.start.slice(0, 7) < currentMonth
+  const currentStatus = monthState?.current?.status || 'idle'
+  const previousStatus = monthState?.previous?.status || 'idle'
+  const currentCalendar = currentStatus === 'ok' ? monthState.current.data : null
+  const previousCalendar = needsPreviousMonth && previousStatus === 'ok' ? monthState.previous.data : null
+  const monthCalendar = currentCalendar
+    ? {
+        ...currentCalendar,
+        days: {
+          ...(previousCalendar?.days && typeof previousCalendar.days === 'object' ? previousCalendar.days : {}),
+          ...(currentCalendar.days && typeof currentCalendar.days === 'object' ? currentCalendar.days : {}),
+        },
+      }
+    : null
+  const monthFailedSources = !feePlan && monthCalendar
+    ? failedSourcesForPlan(monthCalendar, { ...plan, routes }, period.start, today)
+    : []
+  const monthObserved = currentStatus !== 'idle'
+  const neededFailed = currentStatus === 'error' || (needsPreviousMonth && previousStatus === 'error')
+  const neededLoading = currentStatus === 'loading' || (needsPreviousMonth && previousStatus === 'loading')
+  const monthReadFailed =
+    !feePlan &&
+    monthObserved &&
+    (neededFailed ||
+      monthFailedSources.length > 0 ||
+      (!neededLoading && (!currentCalendar || (needsPreviousMonth && !previousCalendar))))
+  const monthLoading = !feePlan && monthObserved && !monthReadFailed && (neededLoading || !currentCalendar)
+  const monthSummary = monthCalendar && !monthReadFailed
+    ? summarizePlanUsage(monthCalendar, { ...plan, routes }, period.start, today)
     : { tokens: 0, cost: 0 }
+  const monthFailLine = monthFailedSources.length ? failedLineText(monthFailedSources) : '本期用量读不出，稍后再试'
+  const refreshMonthUsage = monthState?.refresh
 
   const view = buildPlanView({
     plan,
@@ -71,6 +102,7 @@ export default function PlanCard({
     metadata,
     currency,
     monthUsage: monthSummary,
+    monthFailed: monthReadFailed,
     formatToken,
   })
   const pending = Boolean(loading || (cycles === null && view.hasFee))
@@ -85,8 +117,9 @@ export default function PlanCard({
         await api.aggregateUsageCalendar({ month: day.slice(0, 7), retryDate: day })
       }
     } catch {}
+    if (monthReadFailed && typeof refreshMonthUsage === 'function') refreshMonthUsage()
     await history.refetch?.()
-  }, [today, history])
+  }, [today, history, monthReadFailed, refreshMonthUsage])
 
   const priceButton = (
     <span className="plan-price-anchor">
@@ -170,17 +203,17 @@ export default function PlanCard({
       ) : (
         <>
           <div data-testid="plan-card-number-region">
-            {view.selectedFail ? (
+            {view.selectedFail || monthReadFailed ? (
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na">—</span>
                   {backNav}
                 </div>
                 <div className="np-errline plan-errline">
-                  <span>{view.failLines[0]}</span>
+                  <span>{view.selectedFail ? view.failLines[0] : monthFailLine}</span>
                   <Button size="sm" onClick={() => void retry()}>重试</Button>
                 </div>
-                {view.failLines.slice(1).map((line) => (
+                {view.selectedFail && view.failLines.slice(1).map((line) => (
                   <div className="np-errline plan-errline" key={line}><span>{line}</span></div>
                 ))}
               </>

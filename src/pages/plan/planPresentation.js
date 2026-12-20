@@ -224,7 +224,7 @@ export function describeNoFeeHint({ plan, metadata, today, tokens, cost, formatT
  * @param {object} input plan / normalized cycles / selectedIndex / today / metadata / currency / monthUsage
  * @returns {object}
  */
-export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadata, currency = 'USD', monthUsage = null, formatToken = (n) => String(n) }) {
+export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadata, currency = 'USD', monthUsage = null, monthFailed = false, formatToken = (n) => String(n) }) {
   const hasFee = hasFeePlan(plan)
   const list = normalizeCycles(cycles, currency)
   const currentIndex = list.length ? list.length - 1 : -1
@@ -240,6 +240,7 @@ export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadat
   const currentMissing = Boolean(current && current.missingModels.length > 0)
   let tag = null
   if (currentFail) tag = { text: '读不出', tone: 'red' }
+  else if (!hasFee && monthFailed) tag = { text: '读不出', tone: 'red' }
   else if (!hasFee) tag = { text: '没填订阅费', tone: 'gray' }
   else if (currentMissing) tag = { text: '缺价', tone: 'orange' }
   else if (expired) tag = { text: '已到期 · 待确认', tone: 'red' }
