@@ -12,7 +12,8 @@ const fields = {
   save: ['planId', 'price', 'billingDay', 'autoRenew', 'operationId', 'expectedVersion'],
   action: ['planId', 'action', 'operationId', 'expectedVersion', 'cycleId'],
   query: ['planId', 'cycleId'],
-  'cycle-price': ['planId', 'cycleId', 'price', 'operationId', 'expectedVersion']
+  'cycle-price': ['planId', 'cycleId', 'price', 'operationId', 'expectedVersion'],
+  history: ['planId']
 };
 // 价格通道不带 planId：价格是全局的，两张卡共用
 const priceFields = {
@@ -54,6 +55,7 @@ const catalogFields = {
   'catalog-remove': ['planId'],
   'catalog-update': ['planId', 'name', 'currency', 'routes'],
   'catalog-assign': ['planId', 'source', 'provider'],
+  'catalog-payg': ['source', 'provider', 'payg'],
   unassigned: ['start', 'end'],
   'key-hints': []
 };
@@ -65,6 +67,7 @@ function validCatalog(kind, p) {
   if (kind === 'catalog-remove') return validPlanId(p.planId);
   if (kind === 'catalog-update') return validPlanId(p.planId) && (p.name === undefined || typeof p.name === 'string') && (p.currency === undefined || typeof p.currency === 'string') && (p.routes === undefined || Array.isArray(p.routes));
   if (kind === 'catalog-assign') return validPlanId(p.planId) && typeof p.source === 'string' && (p.provider === undefined || typeof p.provider === 'string');
+  if (kind === 'catalog-payg') return typeof p.source === 'string' && (p.provider === undefined || typeof p.provider === 'string') && typeof p.payg === 'boolean';
   if (kind === 'unassigned') return validDay(p.start) && validDay(p.end) && p.start < p.end;
   return false;
 }
@@ -85,6 +88,7 @@ function registerPlanHandlers({
           else if (kind === 'catalog-update') data = await service.catalog.update(p.planId, { name: p.name, currency: p.currency, routes: p.routes });
           else if (kind === 'key-hints') data = await service.keyHints();
           else if (kind === 'catalog-assign') data = await service.catalog.assign(p.planId, { source: p.source, provider: p.provider });
+          else if (kind === 'catalog-payg') data = await service.catalog.setPayg(p.source, p.provider, p.payg);
           else data = await service.unassigned({ start: p.start, end: p.end });
           return { success: true, data };
         } catch (error) {
@@ -116,7 +120,7 @@ function registerPlanHandlers({
           cycleId: p.cycleId
         });else if (kind === 'cycle-price') data = await service.setCyclePrice(p.planId, p.cycleId, p.price, p.operationId, {
           expectedVersion: p.expectedVersion
-        });else data = await service.query(p.planId, p.cycleId);
+        });else if (kind === 'history') data = await service.history(p.planId);else data = await service.query(p.planId, p.cycleId);
         return {
           success: true,
           data

@@ -57,7 +57,9 @@ it('已封账日上新来源失败：定时任务只重试失败的来源，不�
   d.agy.scan.mockRejectedValueOnce(Object.assign(Error('denied'), { code: 'EACCES' }))
   const s = createSharedUsageStatistics({ ...d.deps, extraSources: { agy: d.agy } })
   const c = await s.getCalendar({ month: '2026-12' })
-  expect(c.days['2026-12-17'].status).toBe('failed')
+  expect(c.days['2026-12-17'].status).toBe('ready')
+  expect(c.days['2026-12-17'].total).toBe(30)
+  expect(c.days['2026-12-17'].failedSources).toEqual([{ id: 'agy', code: 'EACCES', path: '~/.gemini/antigravity-cli/brain' }])
   d.scanFn.mockClear()
   d.setNow('2026-12-19T04:06:00Z')
   await s.tick()
@@ -67,6 +69,7 @@ it('已封账日上新来源失败：定时任务只重试失败的来源，不�
   const day = (await s.getCalendar({ month: '2026-12' })).days['2026-12-17']
   expect(day.status).toBe('ready')
   expect(day.total).toBe(50)
+  expect(day.failedSources).toEqual([])
   expect(day.models['claude-opus-5'].total).toBe(10)
 })
 

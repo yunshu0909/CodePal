@@ -30,8 +30,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removePlan: (payload) => ipcRenderer.invoke('plan-catalog-remove', payload),
   updatePlan: (payload) => ipcRenderer.invoke('plan-catalog-update', payload),
   assignChannel: (payload) => ipcRenderer.invoke('plan-catalog-assign', payload),
+  setChannelPayg: (payload) => ipcRenderer.invoke('plan-catalog-payg', payload),
   queryUnassignedUsage: (payload) => ipcRenderer.invoke('plan-unassigned', payload),
   getPlanKeyHints: () => ipcRenderer.invoke('plan-key-hints'),
+  // 3.0.1 订阅往期：每期倍数与第几天回本
+  planHistory: (payload) => ipcRenderer.invoke('plan-history', payload),
   // Legacy store APIs (for backward compatibility)
 
   /**

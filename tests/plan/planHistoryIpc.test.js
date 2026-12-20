@@ -22,3 +22,29 @@ it('TC-017 new channels validate input strictly and map failures to stable codes
  expect((await call('plan-price-clear-local',{model:'gpt-5-6-nova'})).success).toBe(true);expect(await call('plan-price-clear-local',{model:''})).toEqual({success:false,error:'INVALID_INPUT'})
  expect(isReservedPlanKey('planPriceOverridesV1')).toBe(true);expect(isReservedPlanKey('planPriceOverridesV1.gpt-7')).toBe(true)
 })
+
+it('D2 plan-history 入参校验严格，出错返回稳定错误码不透传异常文字',async()=>{
+ const handlers={}
+ const service={read:vi.fn(),save:vi.fn(),act:vi.fn(),query:vi.fn(),history:vi.fn(async()=>({planId:'claude',cycles:[]}))}
+ registerPlanHandlers({ipcMain:{handle:(name,fn)=>{handlers[name]=fn}},service})
+ const call=(name,p)=>handlers[name](null,p)
+ expect(await call('plan-history',{planId:'claude'})).toEqual({success:true,data:{planId:'claude',cycles:[]}})
+ expect(service.history).toHaveBeenCalledWith('claude')
+ for(const bad of [undefined,{}, {planId:'dsh'}, {planId:123}, {planId:'claude',path:'/fake/path'}, {planId:'p-missing01',extra:1}, {planId:'claude',cycleId:'x'}])expect(await call('plan-history',bad)).toEqual({success:false,error:'INVALID_INPUT'})
+ service.history.mockRejectedValueOnce(Error('token_redacted'))
+ expect(await call('plan-history',{planId:'claude'})).toEqual({success:false,error:'PLAN_HISTORY_FAILED'})
+})
+
+it('D2 plan-catalog-payg 入参校验严格，返回清单，出错返回稳定错误码',async()=>{
+ const handlers={}
+ const catalog={list:vi.fn(()=>({schemaVersion:1,plans:[]})),templates:vi.fn(()=>[]),setPayg:vi.fn(async()=>({schemaVersion:1,plans:[],payg:[{source:'dsh'}]}))}
+ registerPlanHandlers({ipcMain:{handle:(name,fn)=>{handlers[name]=fn}},service:{catalog}})
+ const call=(name,p)=>handlers[name](null,p)
+ expect(await call('plan-catalog-payg',{source:'dsh',provider:'deepseek-official',payg:true})).toEqual({success:true,data:{schemaVersion:1,plans:[],payg:[{source:'dsh'}]}})
+ expect(catalog.setPayg).toHaveBeenCalledWith('dsh','deepseek-official',true)
+ expect(await call('plan-catalog-payg',{source:'dsh',payg:false})).toMatchObject({success:true})
+ expect(catalog.setPayg).toHaveBeenLastCalledWith('dsh',undefined,false)
+ for(const bad of [undefined,{}, {source:'dsh'}, {source:'dsh',payg:'yes'}, {source:'dsh',payg:true,extra:1}, {source:123,payg:true}, {source:'dsh',provider:123,payg:true}, {payg:true}])expect(await call('plan-catalog-payg',bad)).toEqual({success:false,error:'INVALID_INPUT'})
+ catalog.setPayg.mockRejectedValueOnce(Error('secret fixture value'))
+ expect(await call('plan-catalog-payg',{source:'dsh',payg:true})).toEqual({success:false,error:'PLAN_CATALOG_PAYG_FAILED'})
+})

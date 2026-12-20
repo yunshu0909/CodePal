@@ -21,13 +21,14 @@ it('TC-007 each record is priced by the segment effective on its Beijing date',a
  const r=await aggregatePlanCosts('codex',[rec('2026-05-31T15:59:59Z','gpt-5.5'),rec('2026-05-31T16:00:00Z','gpt-5.5')],pricing)
  expect(r.total).toBe(15);expect(r.models).toEqual([{name:'GPT-5.5',key:'gpt-5-5',cost:15,own:false}]);expect(r.missingCount).toBe(0)
 })
-it('TC-008 local price beats cloud beats packaged, clearing falls back, local alone prices a new model',async()=>{
+it('TC-008 local price only fills missing catalog prices, clearing falls back, override record stays, local alone prices a new model',async()=>{
  const packaged=base({'gpt-5-5':price(1)}),remote=base({'gpt-5-5':price(2)})
  const data={};const store={get:k=>structuredClone(data[k]),set:vi.fn((k,v)=>{data[k]=structuredClone(v)})}
  const overrides=createPlanPriceOverrideService({store})
  overrides.set('gpt-5.5',price(3));overrides.set('gpt-7',price(4))
  let r=await aggregatePlanCosts('codex',[rec('2026-09-01T00:00:00Z','gpt-5.5'),rec('2026-09-01T00:00:00Z','gpt-7')],getEffectivePricing(packaged,remote,overrides.list()))
- expect(r.models.find(m=>m.key==='gpt-5-5')).toMatchObject({cost:3,own:true});expect(r.models.find(m=>m.key==='gpt-7')).toMatchObject({cost:4,own:true})
+ expect(r.models.find(m=>m.key==='gpt-5-5')).toMatchObject({cost:2,own:false});expect(r.models.find(m=>m.key==='gpt-7')).toMatchObject({cost:4,own:true})
+ expect(overrides.list()['gpt-5-5']).toEqual(price(3))
  overrides.clear('gpt-5.5')
  r=await aggregatePlanCosts('codex',[rec('2026-09-01T00:00:00Z','gpt-5.5')],getEffectivePricing(packaged,remote,overrides.list()))
  expect(r.models[0]).toMatchObject({cost:2,own:false})

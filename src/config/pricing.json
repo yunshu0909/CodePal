@@ -68,6 +68,27 @@
       "cacheRead": 0.1,
       "cacheWrite": 2.5
     },
+    "gpt-6-3-astra": {
+      "displayName": "GPT-6.3 Astra",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.4,
+      "cacheWrite": 10
+    },
+    "gpt-6-2-sol": {
+      "displayName": "GPT-6.2 Sol",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5
+    },
+    "gpt-6-2-astra": {
+      "displayName": "GPT-6.2 Astra",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.4,
+      "cacheWrite": 10
+    },
     "claude-sonnet-5-5": {
       "displayName": "Claude Sonnet 5.5",
       "input": 2,
