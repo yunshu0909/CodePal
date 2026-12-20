@@ -1,71 +1,134 @@
 /* @vitest-environment node */
-/** 3.0.2 P1：已缓存整段查询走快车道，不排在后台 tick 后面；未缓存 / 要补来源的日子照旧排队。 @module tests/sharedUsage/readFastLane */
+/** 3.0.2 P1 返工：读接口只读已发布快照、全程同步；Astra 三个时序回归与残缺主来源补账。 @module tests/sharedUsage/readFastLane */
 import { expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const { createSharedUsageStatistics, dayKey } = require('../../electron/services/sharedUsageStatistics')
+const { createSharedUsageStatistics, dayKey, SCHEMA, SEMANTICS } = require('../../electron/services/sharedUsageStatistics')
 
-const rec = (model, input, timestamp) => ({
+const rec = (model, input, timestamp, extra = {}) => ({
   model,
   input,
-  output: 2,
-  cacheRead: 3,
-  cacheCreate: 4,
+  output: 0,
+  cacheRead: 0,
+  cacheCreate: 0,
   timestamp: new Date(timestamp),
   project: 'demo',
+  ...extra,
 })
 
-function fixture(extra = {}) {
-  const entries = new Map()
-  let now = new Date('2026-09-17T04:00:00Z')
-  const storage = {
-    read: vi.fn(async (key) => structuredClone(entries.get(key) || null)),
-    write: vi.fn(async (key, value) => entries.set(key, structuredClone(value))),
-    list: vi.fn(async () => [...entries.keys()].filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key))),
-  }
-  let hold = false
-  let releaseGate = null
-  let markStarted = null
-  let gatePromise = null
-  const scanFn = vi.fn(async (id, start) => {
-    if (hold) {
-      hold = false
-      markStarted?.()
-      await gatePromise
+function controlledScan(base) {
+  let block = null
+  const fn = vi.fn(async (id, start, end) => {
+    if (block) {
+      const current = block
+      block = null
+      current.start()
+      await current.gate
     }
-    const model = id === 'claude' ? 'claude-opus-5' : id === 'codex' ? 'gpt-6-astra' : 'deepseek-v4-pro'
-    return [rec(model, id === 'claude' ? 10 : id === 'codex' ? 20 : 100, start.getTime() + 3600000)]
+    return base(id, start, end)
   })
-  const deps = {
-    storage,
-    scanFn,
-    sourceStatusFn: async () => 'present',
-    earliestFn: async () => '2026-09-16',
-    legacyReadFn: async () => null,
-    nowFn: () => now,
-    ...extra,
+  fn.blockNext = () => {
+    let startResolve
+    let releaseResolve
+    const started = new Promise((resolve) => {
+      startResolve = resolve
+    })
+    const gate = new Promise((resolve) => {
+      releaseResolve = resolve
+    })
+    block = { start: () => startResolve(), gate }
+    return { started, release: () => releaseResolve() }
   }
-  const service = createSharedUsageStatistics(deps)
+  return fn
+}
+
+function harness({ now = '2026-09-17T04:00:00Z', scan = async () => [], earliestFn = async () => '2026-09-16', entries = new Map() } = {}) {
+  let scanImpl = scan
+  const map = entries
+  const reads = []
+  const writes = []
+  let readGate = null
+  let writeGate = null
+  const storage = {
+    read: vi.fn(async (key) => {
+      reads.push(key)
+      const value = structuredClone(map.get(key) || null)
+      if (readGate && !readGate.done && readGate.match(key)) {
+        readGate.done = true
+        readGate.entered()
+        await readGate.gate
+      }
+      return value
+    }),
+    write: vi.fn(async (key, value) => {
+      writes.push(key)
+      if (writeGate && !writeGate.done && writeGate.match(key)) {
+        writeGate.done = true
+        writeGate.entered()
+        await writeGate.gate
+      }
+      map.set(key, structuredClone(value))
+    }),
+    list: vi.fn(async () => [...map.keys()].filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key))),
+  }
+  let nowDate = new Date(now)
+  const scanFn = controlledScan((...args) => scanImpl(...args))
+  const make = (options = {}) =>
+    createSharedUsageStatistics({
+      storage,
+      scanFn,
+      sourceStatusFn: async () => 'present',
+      earliestFn,
+      legacyReadFn: async () => null,
+      nowFn: () => nowDate,
+      ...options,
+    })
   return {
-    deps,
-    service,
-    entries,
+    map,
+    storage,
+    reads,
+    writes,
     scanFn,
-    setNow: (value) => {
-      now = new Date(value)
+    make,
+    setScan: (fn) => {
+      scanImpl = fn
     },
-    /** 下一次扫描卡在闸门上，用来模拟后台 tick 重扫今天的大日志 */
-    blockNextScan() {
-      let startedResolve
-      const started = new Promise((resolve) => {
-        startedResolve = resolve
+    setNow: (value) => {
+      nowDate = new Date(value)
+    },
+    armRead(match) {
+      let enteredResolve
+      let releaseResolve
+      const entered = new Promise((resolve) => {
+        enteredResolve = resolve
       })
-      gatePromise = new Promise((resolve) => {
-        releaseGate = resolve
+      const gate = new Promise((resolve) => {
+        releaseResolve = resolve
       })
-      hold = true
-      markStarted = startedResolve
-      return { started, release: () => releaseGate() }
+      readGate = {
+        match: typeof match === 'function' ? match : (key) => key === match,
+        done: false,
+        entered: () => enteredResolve(),
+        gate,
+      }
+      return { entered, release: () => releaseResolve() }
+    },
+    armWrite(match) {
+      let enteredResolve
+      let releaseResolve
+      const entered = new Promise((resolve) => {
+        enteredResolve = resolve
+      })
+      const gate = new Promise((resolve) => {
+        releaseResolve = resolve
+      })
+      writeGate = {
+        match: typeof match === 'function' ? match : (key) => key === match,
+        done: false,
+        entered: () => enteredResolve(),
+        gate,
+      }
+      return { entered, release: () => releaseResolve() }
     },
   }
 }
@@ -79,63 +142,108 @@ async function within(promise, ms = 120) {
 
 const withoutMetrics = ({ metrics, ...rest }) => rest
 
-it('P1 已缓存整段：tick 扫描卡住时 getCalendar/getRangeRecords/getPlanTokens 立即返回，结果与 tick 前一致', async () => {
-  const d = fixture()
-  await d.service.ensureRange('2026-09-16', '2026-09-18')
-  const beforeCalendar = await d.service.getCalendar({ month: '2026-09' })
-  const beforeRange = await d.service.getRangeRecords('2026-09-16', '2026-09-18')
-  const beforePlan = await d.service.getPlanTokens('codex', { start: '2026-09-16', end: '2026-09-18' })
-  d.scanFn.mockClear()
+it('P1 返工：慢 tick 期间已缓存日期的三个接口只读上一份快照，不读盘不扫描，数值/cutoff/revision 一致；tick 后拿到新快照', async () => {
+  const cutoffAt = (end) => end.getTime() >= Date.parse('2026-09-17T04:02:00Z')
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const key = dayKey(start)
+    const base = key === '2026-09-16' ? 5 : 10
+    const timestamp = start.getTime() + 3600000
+    if (key === '2026-09-17' && cutoffAt(end))
+      return [rec('gpt-6-astra', base, timestamp), rec('gpt-6-astra', 20, '2026-09-17T04:04:00Z')]
+    return [rec('gpt-6-astra', base, timestamp)]
+  })
+  const service = h.make({ earliestFn: async () => '2026-09-16' })
+  await service.ensureRange('2026-09-16', '2026-09-18')
+  const beforeCalendar = await service.getCalendar({ month: '2026-09' })
+  const beforeRange = withoutMetrics(await service.getRangeRecords('2026-09-16', '2026-09-18'))
+  const beforePlan = withoutMetrics(await service.getPlanTokens('codex', { start: '2026-09-16', end: '2026-09-18' }))
+  expect(beforeCalendar.total).toBe(15)
+  expect(beforeCalendar.generatedAt).toBe('2026-09-17T04:00:00.000Z')
 
-  const gate = d.blockNextScan()
-  const tick = d.service.tick()
+  h.setNow('2026-09-17T04:05:00Z')
+  h.scanFn.mockClear()
+  h.reads.length = 0
+  const gate = h.scanFn.blockNext()
+  const tick = service.tick()
   await gate.started
   try {
-    expect(d.scanFn).toHaveBeenCalledTimes(1)
-    const calendar = await within(d.service.getCalendar({ month: '2026-09' }))
-    const range = await within(d.service.getRangeRecords('2026-09-16', '2026-09-18'))
-    const plan = await within(d.service.getPlanTokens('codex', { start: '2026-09-16', end: '2026-09-18' }))
+    const calendar = await within(service.getCalendar({ month: '2026-09' }))
+    const range = await within(service.getRangeRecords('2026-09-16', '2026-09-18'))
+    const plan = await within(service.getPlanTokens('codex', { start: '2026-09-16', end: '2026-09-18' }))
     expect(calendar.ok).toBe(true)
     expect(range.ok).toBe(true)
     expect(plan.ok).toBe(true)
-    expect(calendar.value).toEqual(beforeCalendar)
-    expect(withoutMetrics(range.value)).toEqual(withoutMetrics(beforeRange))
-    expect(withoutMetrics(plan.value)).toEqual(withoutMetrics(beforePlan))
-    expect(plan.value.metrics.cacheHits).toBe(2)
-    expect(range.value.metrics.cacheHits).toBe(2)
-    // 快车道没有调用扫描器
-    expect(d.scanFn).toHaveBeenCalledTimes(1)
+    expect(calendar.value.total).toBe(15)
+    expect(calendar.value.generatedAt).toBe('2026-09-17T04:00:00.000Z')
+    expect(calendar.value.revision).toBe(beforeCalendar.revision)
+    expect(withoutMetrics(range.value)).toEqual(beforeRange)
+    expect(withoutMetrics(plan.value)).toEqual(beforePlan)
+    expect(range.value.revision).toBe(beforeCalendar.revision)
+    expect(plan.value.revision).toBe(beforeCalendar.revision)
+    // 快车道全程同步：不读盘，也不调扫描器
+    expect(h.reads).toEqual([])
+    expect(h.scanFn).toHaveBeenCalledTimes(1)
   } finally {
     gate.release()
     await tick
   }
+  const calendarAfter = await service.getCalendar({ month: '2026-09' })
+  const rangeAfter = await service.getRangeRecords('2026-09-16', '2026-09-18')
+  const planAfter = await service.getPlanTokens('codex', { start: '2026-09-16', end: '2026-09-18' })
+  expect(calendarAfter.total).toBe(35)
+  expect(calendarAfter.generatedAt).toBe('2026-09-17T04:05:00.000Z')
+  expect(calendarAfter.revision).toBe(beforeCalendar.revision + 1)
+  expect(rangeAfter.records.filter((r) => r.source === 'codex').map((r) => r.input)).toEqual([5, 10, 20])
+  expect(rangeAfter.cutoff).toBe('2026-09-17T04:05:00.000Z')
+  expect(planAfter.records.map((r) => r.input)).toEqual([5, 10, 20])
+  expect(planAfter.cutoff).toBe('2026-09-17T04:05:00.000Z')
 })
 
-it('P1 整段里有没缓存的日子：仍然排队等 tick 结束后再填，结果正确', async () => {
-  const d = fixture()
-  await d.service.ensureRange('2026-09-17', '2026-09-18')
-  const gate = d.blockNextScan()
-  const tick = d.service.tick()
+it('P1 返工：bootstrap 在慢 tick 前预热本月/上月/卡最后周期并发布快照，tick 期间可直接读快照', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start) => {
+    if (id !== 'codex') return []
+    return [rec('gpt-6-astra', 10, start.getTime() + 3600000)]
+  })
+  const warm = h.make({ earliestFn: async () => '2026-07-10' })
+  await warm.ensureRange('2026-07-10', '2026-07-12')
+  await warm.ensureRange('2026-08-01', '2026-09-18')
+  h.setNow('2026-09-17T04:05:00Z')
+  h.reads.length = 0
+  h.scanFn.mockClear()
+  const gate = h.scanFn.blockNext()
+  const service = h.make({ earliestFn: async () => '2026-07-10' })
+  const boot = service.bootstrap([{ start: '2026-07-10', end: '2026-07-12' }])
   await gate.started
-  const query = d.service.getRangeRecords('2026-09-16', '2026-09-18')
-  expect((await within(query, 60)).ok).toBe(false)
-  gate.release()
-  await tick
-  const result = await query
-  expect(new Set(result.records.map((record) => dayKey(record.timestamp)))).toEqual(new Set(['2026-09-16', '2026-09-17']))
-  expect(result.records.filter((record) => record.source === 'codex')).toHaveLength(2)
+  try {
+    h.reads.length = 0
+    const calendar = await within(service.getCalendar({ month: '2026-08' }))
+    const range = await within(service.getRangeRecords('2026-07-10', '2026-07-12'))
+    const plan = await within(service.getPlanTokens('codex', { start: '2026-07-10', end: '2026-07-12' }))
+    expect(calendar.ok).toBe(true)
+    expect(range.ok).toBe(true)
+    expect(plan.ok).toBe(true)
+    expect(Object.keys(calendar.value.days)).toHaveLength(31)
+    expect(range.value.records.some((r) => r.source === 'codex' && dayKey(r.timestamp) === '2026-07-10')).toBe(true)
+    expect(plan.value.records.some((r) => dayKey(r.timestamp) === '2026-07-10')).toBe(true)
+    expect(calendar.value.generatedAt).toBe('2026-09-17T04:00:00.000Z')
+    expect(h.reads).toEqual([])
+  } finally {
+    gate.release()
+    await boot
+  }
+  const after = await service.getCalendar({ month: '2026-08' })
+  expect(after.generatedAt).toBe('2026-09-17T04:05:00.000Z')
 })
 
-it('P1 有补充来源要补的已缓存日子不走快车道，等 tick 后补扫并带回新来源明细', async () => {
-  const d = fixture()
-  await d.service.ensureRange('2026-09-16', '2026-09-18')
-  const agy = {
-    status: vi.fn(async () => 'present'),
-    scan: vi.fn(async (start) => [rec('gemini-helium', 30, start.getTime() + 3600000)]),
-    earliest: vi.fn(async () => '2026-09-16'),
-  }
-  const service = createSharedUsageStatistics({ ...d.deps, extraSources: { agy } })
-  const gate = d.blockNextScan()
+it('P1 返工：整段里有没缓存的日子仍然排队等 tick 结束后再填，结果正确', async () => {
+  const h = harness()
+  h.setScan(async (id, start) => [rec(id === 'codex' ? 'gpt-6-astra' : 'claude-opus-5', 10, start.getTime() + 3600000)])
+  const service = h.make()
+  await service.ensureRange('2026-09-17', '2026-09-18')
+  const gate = h.scanFn.blockNext()
   const tick = service.tick()
   await gate.started
   const query = service.getRangeRecords('2026-09-16', '2026-09-18')
@@ -143,6 +251,233 @@ it('P1 有补充来源要补的已缓存日子不走快车道，等 tick 后补�
   gate.release()
   await tick
   const result = await query
-  expect(result.records.some((record) => record.source === 'agy' && dayKey(record.timestamp) === '2026-09-16')).toBe(true)
+  expect(new Set(result.records.map((record) => dayKey(record.timestamp)))).toEqual(new Set(['2026-09-16', '2026-09-17']))
+  expect(result.pending).toBe(false)
+})
+
+it('P1 返工：有补充来源要补的已缓存日子不走快车道，等 tick 后补扫并带回新来源明细', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start) => [rec(id === 'codex' ? 'gpt-6-astra' : 'claude-opus-5', 10, start.getTime() + 3600000)])
+  const warm = h.make({ earliestFn: async () => '2026-08-15' })
+  await warm.tick()
+  await warm.ensureRange('2026-08-15', '2026-08-16')
+  const agy = {
+    status: vi.fn(async () => 'present'),
+    scan: vi.fn(async (start) => [rec('gemini-helium', 30, start.getTime() + 3600000)]),
+    earliest: vi.fn(async () => '2026-08-15'),
+  }
+  const gate = h.scanFn.blockNext()
+  const service = h.make({ earliestFn: async () => '2026-08-15', extraSources: { agy } })
+  const boot = service.bootstrap([])
+  await gate.started
+  const query = service.getRangeRecords('2026-08-15', '2026-08-16')
+  expect((await within(query, 60)).ok).toBe(false)
+  gate.release()
+  await boot
+  const result = await query
+  expect(result.records.some((record) => record.source === 'agy' && dayKey(record.timestamp) === '2026-08-15')).toBe(true)
   expect(agy.scan).toHaveBeenCalled()
+})
+
+it('P1 返工 Astra 1-1：跨日启动查询与 tick 并发，迟到的旧盘读不能把已封账日写回旧数', async () => {
+  const h = harness({ now: '2026-12-18T15:55:00Z', earliestFn: async () => '2026-12-18' })
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const input = end.getTime() >= Date.parse('2026-12-18T15:58:00Z') ? 30 : 10
+    return [rec('gpt-6-astra', input, '2026-12-18T10:00:00Z')]
+  })
+  const old = h.make({ earliestFn: async () => '2026-12-18' })
+  await old.ensureRange('2026-12-18', '2026-12-19')
+  expect(h.map.get('2026-12-18').sources.codex.complete).toBe(false)
+  // 跨日启动时元数据里可能还没有截止时间，查询按当前时刻补到整天
+  const metadata = h.map.get('metadata')
+  metadata.dataCutoff = null
+  h.map.set('metadata', metadata)
+  h.setNow('2026-12-18T16:05:00Z')
+  const agy = {
+    status: vi.fn(async () => 'present'),
+    scan: vi.fn(async () => []),
+    earliest: vi.fn(async () => '2026-12-18'),
+  }
+  const gate = h.armRead((key) => key === '2026-12-18')
+  const service = h.make({ earliestFn: async () => '2026-12-18', extraSources: { agy } })
+  const query = service.getRangeRecords('2026-12-18', '2026-12-19')
+  await gate.entered
+  const tick = service.tick()
+  expect((await within(tick, 50)).ok).toBe(false)
+  gate.release()
+  await Promise.all([query, tick])
+  const day = h.map.get('2026-12-18')
+  expect(day.sources.codex.records.map((record) => record.input)).toEqual([30])
+  expect(day.sources.codex.complete).toBe(true)
+  const result = await service.getRangeRecords('2026-12-18', '2026-12-19')
+  expect(result.records.filter((record) => record.source === 'codex').map((record) => record.input)).toEqual([30])
+  expect(result.pending).toBe(false)
+  // 再 tick 与重建服务再 tick 都不会回落
+  h.setNow('2026-12-18T16:10:00Z')
+  await service.tick()
+  const restart = h.make({ earliestFn: async () => '2026-12-18', extraSources: { agy } })
+  await restart.tick()
+  expect(h.map.get('2026-12-18').sources.codex.records.map((record) => record.input)).toEqual([30])
+  expect((await restart.getRangeRecords('2026-12-18', '2026-12-19')).pending).toBe(false)
+})
+
+it('P1 返工 Astra 1-2：刷新写完日缓存但还没结束时，三个接口看到同一份旧快照；结束后一起切到新快照', async () => {
+  const h = harness({ now: '2026-09-17T04:00:00Z' })
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const first = rec('gpt-6-astra', 10, '2026-09-17T03:00:00Z')
+    if (end.getTime() >= Date.parse('2026-09-17T04:05:00Z'))
+      return [first, rec('gpt-6-astra', 20, '2026-09-17T04:02:00Z')]
+    return [first]
+  })
+  const service = h.make()
+  await service.tick()
+  const initial = await service.getCalendar({ month: '2026-09' })
+  expect(initial.total).toBe(10)
+  expect(initial.generatedAt).toBe('2026-09-17T04:00:00.000Z')
+  const oldRevision = initial.revision
+  h.setNow('2026-09-17T04:05:00Z')
+  const gate = h.armWrite((key) => key === 'metadata')
+  const tick = service.tick()
+  await gate.entered
+  try {
+    const calendar = await service.getCalendar({ month: '2026-09' })
+    const range = await service.getRangeRecords('2026-09-17', '2026-09-18')
+    const plan = await service.getPlanTokens('codex', { start: '2026-09-17', end: '2026-09-18' })
+    expect(calendar.total).toBe(10)
+    expect(calendar.generatedAt).toBe('2026-09-17T04:00:00.000Z')
+    expect(calendar.revision).toBe(oldRevision)
+    expect(range.records.map((record) => record.input)).toEqual([10])
+    expect(range.cutoff).toBe('2026-09-17T04:00:00.000Z')
+    expect(range.revision).toBe(oldRevision)
+    expect(plan.records.map((record) => record.input)).toEqual([10])
+    expect(plan.cutoff).toBe('2026-09-17T04:00:00.000Z')
+    expect(plan.revision).toBe(oldRevision)
+    expect(calendar.days['2026-09-17'].total).toBe(10)
+  } finally {
+    gate.release()
+    await tick
+  }
+  const calendar = await service.getCalendar({ month: '2026-09' })
+  const range = await service.getRangeRecords('2026-09-17', '2026-09-18')
+  const plan = await service.getPlanTokens('codex', { start: '2026-09-17', end: '2026-09-18' })
+  expect(calendar.total).toBe(30)
+  expect(calendar.generatedAt).toBe('2026-09-17T04:05:00.000Z')
+  expect(calendar.revision).toBe(oldRevision + 1)
+  expect(range.records.map((record) => record.input)).toEqual([10, 20])
+  expect(range.cutoff).toBe('2026-09-17T04:05:00.000Z')
+  expect(range.revision).toBe(oldRevision + 1)
+  expect(plan.records.map((record) => record.input)).toEqual([10, 20])
+  expect(plan.cutoff).toBe('2026-09-17T04:05:00.000Z')
+  expect(plan.revision).toBe(oldRevision + 1)
+})
+
+async function timing13(h, queryKind) {
+  h.setScan(async (id, start, end) => {
+    if (id !== 'codex') return []
+    const key = dayKey(start)
+    if (key === '2026-12-18') return [rec('gpt-6-astra', 20, '2026-12-18T03:00:00Z')]
+    if (key === '2026-12-19') return [rec('gpt-6-astra', 10, '2026-12-19T03:00:00Z')]
+    if (key === '2026-12-20' && end.getTime() >= Date.parse('2026-12-19T16:01:00Z'))
+      return [rec('gpt-6-astra', 40, '2026-12-19T16:01:00Z')]
+    return []
+  })
+  const old = h.make({ earliestFn: async () => '2026-12-18' })
+  await old.ensureRange('2026-12-18', '2026-12-20')
+  h.setNow('2026-12-19T16:05:00Z')
+  const gate = h.armRead((key) => key === '2026-12-18')
+  const service = h.make({ earliestFn: async () => '2026-12-18' })
+  const request = () =>
+    queryKind === 'range'
+      ? service.getRangeRecords('2026-12-18', '2026-12-21')
+      : service.getPlanTokens('codex', { start: '2026-12-18', end: '2026-12-21' })
+  const query = request()
+  await gate.entered
+  const tick = service.tick()
+  const tickEarly = await within(tick, 50)
+  gate.release()
+  const [first] = await Promise.all([query, tick])
+  const total = first.records.reduce((sum, record) => sum + record.input, 0)
+  // 发布批次换了以后，日期列表与投影必须绑定同一份快照：要么仍是旧截止的 30/pending，要么完整是 00:05 的 70
+  if (first.cutoff === '2026-12-19T16:05:00.000Z') {
+    expect(total).toBe(70)
+    expect(first.pending).toBe(false)
+  } else {
+    expect(first.cutoff).toBe('2026-12-19T15:55:00.000Z')
+    expect(total).toBe(30)
+    expect(first.pending).toBe(true)
+  }
+  const second = await request()
+  expect(second.cutoff).toBe('2026-12-19T16:05:00.000Z')
+  expect(second.revision).toBe(first.revision)
+  expect(second.records.reduce((sum, record) => sum + record.input, 0)).toBe(70)
+  return tickEarly
+}
+
+it('P1 返工 Astra 1-3：读盘期间不能跨过一次发布漏掉新增日（getRangeRecords）', async () => {
+  const h = harness({ now: '2026-12-19T15:55:00Z' })
+  const tickEarly = await timing13(h, 'range')
+  // 新做法下读盘在队列内，tick 排在后面，不会边读盘边完成发布
+  expect(tickEarly.ok).toBe(false)
+})
+
+it('P1 返工 Astra 1-3：读盘期间不能跨过一次发布漏掉新增日（getPlanTokens）', async () => {
+  const h = harness({ now: '2026-12-19T15:55:00Z' })
+  const tickEarly = await timing13(h, 'plan')
+  expect(tickEarly.ok).toBe(false)
+})
+
+it('P1 返工：已有残缺主来源的旧封账日要重新进入补账，补齐主来源后才封账', async () => {
+  const timestamp = '2026-09-16T17:00:00.000Z'
+  const day = {
+    schemaVersion: SCHEMA,
+    semantics: SEMANTICS,
+    date: '2026-09-17',
+    cutoff: '2026-09-17T04:00:00.000Z',
+    revision: 1,
+    sources: {
+      claude: { status: 'ready', records: [], cutoff: '2026-09-17T04:00:00.000Z', complete: false },
+      codex: {
+        status: 'ready',
+        records: [{ timestamp, model: 'gpt-6-astra', project: 'demo', input: 5, output: 0, cacheRead: 0, cacheCreate: 0 }],
+        cutoff: '2026-09-17T04:00:00.000Z',
+        complete: false,
+      },
+      dsh: { status: 'ready', records: [], cutoff: '2026-09-17T04:00:00.000Z', complete: false },
+    },
+  }
+  const metadata = {
+    schemaVersion: SCHEMA,
+    semantics: SEMANTICS,
+    revision: 1,
+    dataCutoff: '2026-09-17T16:10:00.000Z',
+    earliestDate: '2026-09-17',
+    lastRunAt: null,
+    discovered: true,
+    openDays: [],
+  }
+  const entries = new Map([
+    ['metadata', metadata],
+    ['2026-09-17', day],
+  ])
+  const h = harness({ now: '2026-09-18T04:00:00Z', entries })
+  h.setScan(async (id, start) => {
+    if (id === 'codex') return [rec('gpt-6-astra', 10, start.getTime() + 3600000)]
+    return []
+  })
+  const agy = {
+    status: vi.fn(async () => 'present'),
+    scan: vi.fn(async (start) => [rec('gemini-helium', 7, start.getTime() + 3600000)]),
+    earliest: vi.fn(async () => '2026-09-17'),
+  }
+  const service = h.make({ earliestFn: async () => '2026-09-17', extraSources: { agy } })
+  const result = await service.getRangeRecords('2026-09-17', '2026-09-18')
+  const entry = h.map.get('2026-09-17')
+  expect(entry.sources.codex.complete).toBe(true)
+  expect(entry.sources.codex.records.map((record) => record.input)).toEqual([10])
+  expect(entry.sources.agy.records.map((record) => record.input)).toEqual([7])
+  expect(result.records.filter((record) => record.source === 'codex').map((record) => record.input)).toEqual([10])
+  expect(result.records.some((record) => record.source === 'agy')).toBe(true)
+  expect(result.pending).toBe(false)
 })

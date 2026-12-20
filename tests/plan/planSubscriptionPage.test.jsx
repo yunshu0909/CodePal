@@ -1127,16 +1127,13 @@ it('3.0.2 没填订阅费卡本期起点在上月：取本月和上月各一次'
   await waitFor(() => expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(2))
   await act(async () => {})
   expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(2)
-  expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month).sort()).toEqual([prevMonth, currentMonth].sort())
+  // 先取本月，确认本期起点在上月后再补取上月
+  expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month)).toEqual([currentMonth, prevMonth])
 })
 
-it('3.0.2 订阅页卸载再挂载：第一帧就显示上次的倍数、没填订阅费卡的用量和未归用量，不是骨架', async () => {
+it('3.0.2 返工 1-7：一张付费卡一直统计中，没填订阅费卡照常取本月并显示用量', async () => {
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const currentMonth = today.slice(0, 7)
-  const unassigned = {
-    unassigned: [{ channel: 'agy:google', source: 'agy', provider: 'google', tokens: 3_000_000, total: 428, models: [], missingCount: 0, reason: 'no-plan' }],
-    ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73,
-  }
   const calendar = {
     today,
     days: {
@@ -1155,31 +1152,20 @@ it('3.0.2 订阅页卸载再挂载：第一帧就显示上次的倍数、没填�
     ledgers: { claude: { price: 125, billingDay: 6, autoRenew: true, version: 1, stopped: false, cycles: [{ id: '2026-12-06:2027-01-06:0', start: '2026-12-06', end: '2027-01-06', price: 125 }] }, codex: { version: 0, cycles: [], stopped: false } },
     metadata: { claude: { type: 'Max', suggestedPrice: null, suggestedBillingDay: 6 }, codex: { type: '未知', suggestedPrice: null, suggestedBillingDay: null } },
     histories: { claude: CLAUDE_HISTORY, codex: [] },
-    unassigned,
     calendar,
   })
-  await visit()
-  await waitFor(() => expect(cardOf('Claude Max').querySelector('.plan-hero').textContent).toBe('14.7×'))
-  await waitFor(() => expect(within(cardOf('ChatGPT Pro')).getByText(/本月已用 1M，折合约 \$2/)).toBeVisible())
-  await waitFor(() => expect(screen.getByTestId('plan-unassigned-row')).toBeVisible())
-  await act(async () => {})
-  cleanup()
-
-  const pending = () => new Promise(() => {})
-  setup.api.readPlan.mockImplementation(pending)
-  setup.api.planHistory.mockImplementation(pending)
-  setup.api.queryUnassignedUsage.mockImplementation(pending)
-  setup.api.aggregateUsageCalendar.mockImplementation(pending)
+  const originalQuery = setup.api.queryPlan.getMockImplementation()
+  setup.api.queryPlan.mockImplementation((payload) => (
+    payload.planId === 'claude' ? new Promise(() => {}) : originalQuery(payload)
+  ))
   render(<PlanManagementPage />)
   await screen.findByText('我的订阅')
-  const claude = cardOf('Claude Max')
-  expect(claude.querySelector('.plan-hero').textContent).toBe('14.7×')
-  expect(claude).not.toHaveClass('plan-sk')
   const codex = cardOf('ChatGPT Pro')
-  expect(within(codex).getByText(/本月已用 1M，折合约 \$2/)).toBeVisible()
+  expect(await within(codex).findByText(/本月已用 1M，折合约 \$2/)).toBeVisible()
+  expect(within(codex).getByText('还没填订阅费')).toBeVisible()
   expect(codex.querySelector('.plan-month-sk')).toBeNull()
-  expect(screen.getByTestId('plan-unassigned-row')).toBeVisible()
-  await waitFor(() => expect(setup.api.planHistory.mock.calls.length).toBeGreaterThan(2))
-  expect(setup.api.queryUnassignedUsage).toHaveBeenCalled()
-  expect(setup.api.aggregateUsageCalendar).toHaveBeenCalled()
+  await waitFor(() => expect(setup.api.aggregateUsageCalendar).toHaveBeenCalled())
+  await act(async () => {})
+  expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month)).toEqual([currentMonth])
+  expect(cardOf('Claude Max')).toHaveClass('plan-sk')
 })

@@ -58,6 +58,10 @@ const validDay = (key) =>
   Number.isFinite(midnight(key).getTime()) &&
   dayKey(midnight(key)) === key
 const nextDay = (key) => dayKey(new Date(midnight(key).getTime() + DAY))
+const shiftMonth = (month, delta) => {
+  const date = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + delta, 1))
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+}
 const sourcePath = (home, id, env) =>
   id === 'claude'
     ? claudeProjectsDir({ homeDir: home, env })
@@ -158,6 +162,7 @@ function createSharedUsageStatistics({
     demand = new Map()
   let tail = Promise.resolve(),
     initialized = null,
+    initializedReady = false,
     discoveryPromise = null,
     discovered = false,
     earliestDate = null,
@@ -165,7 +170,9 @@ function createSharedUsageStatistics({
     revision = 0,
     ticking = null,
     lastRunAt = null,
-    scans = 0
+    scans = 0,
+    // 对外只读的已发布快照：只在队列任务结束时整体替换，队列外不读盘不写 days
+    published = { days: new Map(), cutoff: null, revision: 0 }
   const primaryScan =
     scanFn ||
     ((id, start, end, options) =>
@@ -232,7 +239,7 @@ function createSharedUsageStatistics({
     }
     let fromCache = null
     for (const key of (await storage.list()).sort()) {
-      const e = await loadDay(key)
+      const e = await readCachedDay(key)
       if (e?.sources?.[id]?.records?.some((r) => FIELDS.some((f) => r[f] > 0))) {
         fromCache = key
         break
@@ -251,8 +258,18 @@ function createSharedUsageStatistics({
       }
     }
   }
+  const publishSnapshot = () => {
+    published = { days: new Map(days), cutoff: dataCutoff, revision }
+  }
   const enqueue = (fn) => {
-    const result = tail.then(fn)
+    const result = tail.then(async () => {
+      try {
+        return await fn()
+      } finally {
+        // 队列任务结束（状态一致）时整体切换已发布快照；任务中途不改对外快照
+        publishSnapshot()
+      }
+    })
     tail = result.catch(() => {})
     return result
   }
@@ -269,6 +286,7 @@ function createSharedUsageStatistics({
             (!extraIds.length || m.sourcesVersion === SOURCES_VERSION)
           for (const key of m.openDays || []) if (validDay(key)) openDays.add(key)
         }
+        initializedReady = true
       })()
     return initialized
   }
@@ -314,10 +332,14 @@ function createSharedUsageStatistics({
       })
     )
   }
+  async function readCachedDay(key) {
+    const entry = await storage.read(key)
+    return good(entry, key) ? entry : null
+  }
   async function loadDay(key) {
     if (days.has(key)) return days.get(key)
-    const entry = await storage.read(key)
-    if (good(entry, key)) {
+    const entry = await readCachedDay(key)
+    if (entry) {
       days.set(key, entry)
       return entry
     }
@@ -351,7 +373,7 @@ function createSharedUsageStatistics({
           }
         }
         for (const key of stored.sort()) {
-          const e = await loadDay(key)
+          const e = await readCachedDay(key)
           if (e && sourceIds.some((id) => e.sources[id]?.records.some((r) => FIELDS.some((f) => r[f] > 0)))) {
             earliestDate = !earliestDate || key < earliestDate ? key : earliestDate
             break
@@ -473,38 +495,49 @@ function createSharedUsageStatistics({
       ...(entry.legacy ? { legacy: true } : {}),
     }
   }
-  function supplementOf(old, key) {
+  function pendingSourcesOf(old, key) {
+    const past = key < dayKey(nowFn())
     // Old versions can close primary partitions while retaining a missing or partial supplementary partition.
-    return new Set(
+    const pending = new Set(
       [...supplementary].filter((id) => {
         const s = old?.sources[id]
-        return !s || (s.status !== 'failed' && key < dayKey(nowFn()) && s.complete === false)
+        return !s || (s.status !== 'failed' && past && s.complete === false)
       })
     )
+    // 已过账日的主来源若还残缺（不是失败待重试），也要一起补扫完整，不能带着半截主来源封账
+    if (old && past) {
+      for (const id of sourceIds) {
+        if (supplementary.has(id)) continue
+        const s = old.sources[id]
+        if (s && s.status !== 'failed' && s.complete === false) pending.add(id)
+      }
+    }
+    return pending
   }
   // 和 fillDay 开头「这一天不用动」共用的一套判断；force / retry 或没有合格缓存都要填。
-  function needsFill(key, { force = false, retry = false, supplement = supplementOf(days.get(key), key) } = {}) {
-    const old = days.get(key)
-    return !old || force || retry || supplement.size > 0
+  function needsFill(key, { entry = published.days.get(key), force = false, retry = false, supplement = pendingSourcesOf(entry, key) } = {}) {
+    return !entry || force || retry || supplement.size > 0
   }
-  // 快车道：区间里每一天都有合格缓存、且没有要补的补充来源时，不用进队列等后台刷新。
-  async function allCachedNoFill(keys) {
-    for (const key of keys) {
-      await loadDay(key)
-      if (needsFill(key)) return false
-    }
-    return true
+  function snapshotNeedsFill(snap, key, options = {}) {
+    const entry = snap.days.get(key)
+    return !entry || needsFill(key, { ...options, entry })
+  }
+  function snapshotReady(snap, keys, options = {}) {
+    return Boolean(snap.cutoff) && keys.every((key) => !snapshotNeedsFill(snap, key, options))
+  }
+  function effectiveSnapshot(snap, fallbackCutoff) {
+    return snap.cutoff ? snap : { days: snap.days, cutoff: new Date(fallbackCutoff).toISOString(), revision: snap.revision }
   }
   async function fillDay(key, cutoff, context, { force = false, retry = false } = {}) {
     const old = await loadDay(key)
-    const supplement = supplementOf(old, key)
-    if (!needsFill(key, { force, retry, supplement })) return false
+    const pending = pendingSourcesOf(old, key)
+    if (!needsFill(key, { entry: old, force, retry, supplement: pending })) return false
     const end = new Date(Math.min(midnight(nextDay(key)).getTime(), cutoff.getTime()))
     if (end <= midnight(key)) return false
     const sources = { ...(old?.sources || {}) }
     let primaryChanged = false
     for (const id of sourceIds) {
-      if (old && !force && !retry && old.sources[id] && !supplement.has(id)) continue
+      if (old && !force && !retry && old.sources[id] && !pending.has(id)) continue
       if (retry && old?.sources[id] && old.sources[id].status !== 'failed') continue
       if (!supplementary.has(id)) primaryChanged = true
       try {
@@ -606,12 +639,13 @@ function createSharedUsageStatistics({
   function ensureRange(start, end, options) {
     return enqueue(() => fillRange(start, end, options))
   }
-  function calendarSnapshot(month, taskId) {
+  function calendarSnapshot(month, taskId, snap = published) {
     const today = dayKey(nowFn()),
       end = nextDay(today),
-      monthEnd = dayKey(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1) - 8 * 3600000))
+      monthEnd = dayKey(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1) - 8 * 3600000)),
+      cutoffTime = snap.cutoff ? new Date(snap.cutoff).getTime() : nowFn().getTime()
     const keys = earliestDate
-      ? dates(month + '-01', monthEnd, new Date(Math.min(midnight(end).getTime(), nowFn().getTime()))).filter(
+      ? dates(month + '-01', monthEnd, new Date(Math.min(midnight(end).getTime(), cutoffTime))).filter(
           (k) => k >= earliestDate
         )
       : []
@@ -624,13 +658,13 @@ function createSharedUsageStatistics({
       complete: true,
       failedDays: 0,
       legacyCacheDays: 0,
-      generatedAt: dataCutoff,
-      revision,
+      generatedAt: snap.cutoff,
+      revision: snap.revision,
       loading: false,
     }
     let processedDays = 0
     for (const key of keys) {
-      const e = days.get(key)
+      const e = snap.days.get(key)
       if (!e) {
         result.loading = true
         continue
@@ -656,53 +690,55 @@ function createSharedUsageStatistics({
       throw Error('INVALID_MONTH')
     if (retryDate && (!validDay(retryDate) || retryDate.slice(0, 7) !== month || retryDate > dayKey(nowFn())))
       throw Error('INVALID_DAY')
-    await discover()
-    const progress = () => onProgress?.(calendarSnapshot(month, taskId))
-    progressListeners.add(progress)
+    if (!discovered) await discover()
+    const live = () => ({ days, cutoff: dataCutoff, revision })
+    const progressLive = () => onProgress?.(calendarSnapshot(month, taskId, live()))
+    progressListeners.add(progressLive)
     try {
-      progress()
+      if (!retryDate && earliestDate) {
+        const start = month + '-01' > earliestDate ? month + '-01' : earliestDate
+        const end = dayKey(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1) - 8 * 3600000))
+        const snap = published
+        if (start < end && snap.cutoff && snapshotReady(snap, dates(start, end, new Date(snap.cutoff)))) {
+          const result = calendarSnapshot(month, taskId, snap)
+          onProgress?.(result)
+          for (const key of Object.keys(result.data.days)) demand.set(key, nowFn().getTime())
+          onProgress?.(result)
+          return result.data
+        }
+      }
+      progressLive()
       if (retryDate)
         await ensureRange(retryDate, nextDay(retryDate), { cutoff: new Date(dataCutoff || nowFn()), retry: true })
       else if (earliestDate) {
         const start = month + '-01' > earliestDate ? month + '-01' : earliestDate
         const end = dayKey(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1) - 8 * 3600000))
         if (start < end) {
-          const keys = dates(start, end, new Date(dataCutoff || nowFn()))
-          if (!(await allCachedNoFill(keys))) await ensureRange(start, end)
+          await ensureRange(start, end)
+          let snap = effectiveSnapshot(published, dataCutoff || nowFn())
+          if (!snapshotReady(snap, dates(start, end, new Date(snap.cutoff)))) {
+            await ensureRange(start, end)
+            snap = effectiveSnapshot(published, dataCutoff || nowFn())
+          }
         }
       }
-      for (const key of Object.keys(calendarSnapshot(month, taskId).data.days)) demand.set(key, nowFn().getTime())
-      progress()
-      return calendarSnapshot(month, taskId).data
+      const snap = effectiveSnapshot(published, dataCutoff || nowFn())
+      const finalSnap = calendarSnapshot(month, taskId, snap)
+      for (const key of Object.keys(finalSnap.data.days)) demand.set(key, nowFn().getTime())
+      onProgress?.(finalSnap)
+      return finalSnap.data
     } finally {
-      progressListeners.delete(progress)
+      progressListeners.delete(progressLive)
     }
   }
-  /** @param {string} id CLI source. @param {object} cycle Trusted ledger range. @returns {Promise<object>} Safe records with shared cutoff. */
-  async function getPlanTokens(id, cycle) {
-    if (!['claude', 'codex'].includes(id)) throw Error('INVALID_PLAN')
-    await initialize()
-    const cutoff = new Date(dataCutoff || nowFn())
-    if (!validDay(cycle.start) || !validDay(cycle.end) || cycle.end <= cycle.start) throw Error('INVALID_RANGE')
-    if (midnight(cycle.start) >= cutoff)
-      return {
-        records: [],
-        pending: true,
-        cutoff: cutoff.toISOString(),
-        revision,
-        metrics: { scans: 0, cacheHits: 0, records: 0, elapsedMs: 0 },
-      }
-    const before = scans,
-      started = performance.now()
-    let keys = dates(cycle.start, cycle.end, cutoff)
-    if (!(await allCachedNoFill(keys))) keys = await ensureRange(cycle.start, cycle.end, { cutoff })
-    const publishedCutoff = new Date(dataCutoff || cutoff)
+  function projectPlanTokens(id, cycle, snap, keys, before, started) {
+    const publishedCutoff = new Date(snap.cutoff)
     const records = []
     for (const key of keys) demand.set(key, nowFn().getTime())
     let missingSource = true,
       pending = false
     for (const key of keys) {
-      const e = days.get(key),
+      const e = snap.days.get(key),
         s = e.sources[id]
       if (e.legacy) throw Error('SOURCE_UNVERIFIABLE')
       if (s.status === 'failed') throw Error('SOURCE_FAILED')
@@ -719,7 +755,7 @@ function createSharedUsageStatistics({
       missingSource,
       pending,
       cutoff: publishedCutoff.toISOString(),
-      revision,
+      revision: snap.revision,
       metrics: {
         scans: scans - before,
         cacheHits: scans === before ? keys.length : 0,
@@ -728,22 +764,40 @@ function createSharedUsageStatistics({
       },
     }
   }
-  /**
-   * 一段日期里所有来源的明细（套餐归属用）。每条带 source；同时报出哪些来源失败、哪些天只有旧总数。
-   * @param {string} start 含 @param {string} end 不含
-   * @returns {Promise<object>}
-   */
-  async function getRangeRecords(start, end) {
-    await initialize()
-    const cutoff = new Date(dataCutoff || nowFn())
-    if (!validDay(start) || !validDay(end) || end <= start) throw Error('INVALID_RANGE')
-    if (midnight(start) >= cutoff)
-      return { records: [], pending: true, failedSources: [], failedReasons: {}, legacyDays: [], presentSources: [], cutoff: cutoff.toISOString(), revision }
+  /** @param {string} id CLI source. @param {object} cycle Trusted ledger range. @returns {Promise<object>} Safe records with shared cutoff. */
+  async function getPlanTokens(id, cycle) {
+    if (!['claude', 'codex'].includes(id)) throw Error('INVALID_PLAN')
+    if (!initializedReady) await initialize()
+    if (!validDay(cycle.start) || !validDay(cycle.end) || cycle.end <= cycle.start) throw Error('INVALID_RANGE')
+    const snap0 = published
+    const requestCutoff = new Date(snap0.cutoff || dataCutoff || nowFn())
+    const requestRevision = snap0.cutoff ? snap0.revision : revision
+    if (midnight(cycle.start) >= requestCutoff)
+      return {
+        records: [],
+        pending: true,
+        cutoff: requestCutoff.toISOString(),
+        revision: requestRevision,
+        metrics: { scans: 0, cacheHits: 0, records: 0, elapsedMs: 0 },
+      }
     const before = scans,
       started = performance.now()
-    let keys = dates(start, end, cutoff)
-    if (!(await allCachedNoFill(keys))) keys = await ensureRange(start, end, { cutoff })
-    const publishedCutoff = new Date(dataCutoff || cutoff)
+    if (snap0.cutoff) {
+      const fastKeys = dates(cycle.start, cycle.end, new Date(snap0.cutoff))
+      if (snapshotReady(snap0, fastKeys)) return projectPlanTokens(id, cycle, snap0, fastKeys, before, started)
+    }
+    await ensureRange(cycle.start, cycle.end, { cutoff: requestCutoff })
+    let snap = effectiveSnapshot(published, requestCutoff)
+    let keys = dates(cycle.start, cycle.end, new Date(snap.cutoff))
+    if (!snapshotReady(snap, keys)) {
+      await ensureRange(cycle.start, cycle.end, { cutoff: new Date(snap.cutoff) })
+      snap = effectiveSnapshot(published, new Date(snap.cutoff))
+      keys = dates(cycle.start, cycle.end, new Date(snap.cutoff))
+    }
+    return projectPlanTokens(id, cycle, snap, keys, before, started)
+  }
+  function projectRangeRecords(start, end, snap, keys, before, started) {
+    const publishedCutoff = new Date(snap.cutoff)
     const limit = Math.min(publishedCutoff.getTime(), midnight(end).getTime())
     const today = dayKey(nowFn())
     const records = [],
@@ -754,7 +808,7 @@ function createSharedUsageStatistics({
     let pending = false
     for (const key of keys) {
       demand.set(key, nowFn().getTime())
-      const e = days.get(key)
+      const e = snap.days.get(key)
       if (!e) continue
       if (e.legacy) legacyDays.push(key)
       for (const id of sourceIds) {
@@ -778,14 +832,57 @@ function createSharedUsageStatistics({
       legacyDays,
       presentSources: [...present],
       cutoff: publishedCutoff.toISOString(),
-      revision,
+      revision: snap.revision,
       metrics: { scans: scans - before, cacheHits: scans === before ? keys.length : 0, records: records.length, elapsedMs: performance.now() - started },
     }
   }
+  /**
+   * 一段日期里所有来源的明细（套餐归属用）。每条带 source；同时报出哪些来源失败、哪些天只有旧总数。
+   * @param {string} start 含 @param {string} end 不含
+   * @returns {Promise<object>}
+   */
+  async function getRangeRecords(start, end) {
+    if (!initializedReady) await initialize()
+    if (!validDay(start) || !validDay(end) || end <= start) throw Error('INVALID_RANGE')
+    const snap0 = published
+    const requestCutoff = new Date(snap0.cutoff || dataCutoff || nowFn())
+    const requestRevision = snap0.cutoff ? snap0.revision : revision
+    if (midnight(start) >= requestCutoff)
+      return {
+        records: [],
+        pending: true,
+        failedSources: [],
+        failedReasons: {},
+        legacyDays: [],
+        presentSources: [],
+        cutoff: requestCutoff.toISOString(),
+        revision: requestRevision,
+      }
+    const before = scans,
+      started = performance.now()
+    if (snap0.cutoff) {
+      const fastKeys = dates(start, end, new Date(snap0.cutoff))
+      if (snapshotReady(snap0, fastKeys)) return projectRangeRecords(start, end, snap0, fastKeys, before, started)
+    }
+    await ensureRange(start, end, { cutoff: requestCutoff })
+    let snap = effectiveSnapshot(published, requestCutoff)
+    let keys = dates(start, end, new Date(snap.cutoff))
+    if (!snapshotReady(snap, keys)) {
+      await ensureRange(start, end, { cutoff: new Date(snap.cutoff) })
+      snap = effectiveSnapshot(published, new Date(snap.cutoff))
+      keys = dates(start, end, new Date(snap.cutoff))
+    }
+    return projectRangeRecords(start, end, snap, keys, before, started)
+  }
   async function readLegacyDay(key, { ensure = false } = {}) {
     if (!validDay(key)) throw Error('INVALID_DAY')
-    if (ensure || background) await ensureRange(key, nextDay(key))
-    const entry = await loadDay(key)
+    let entry = null
+    if (ensure || background) {
+      await ensureRange(key, nextDay(key))
+      entry = published.days.get(key) || null
+    } else {
+      entry = published.days.get(key) || (await readCachedDay(key))
+    }
     if (!entry) {
       const legacy = await legacyRead(key)
       return legacy ? { ...legacy, calendarSourceChecked: false } : null
@@ -804,17 +901,18 @@ function createSharedUsageStatistics({
   async function getTodayAggregates() {
     await initialize()
     const today = dayKey(nowFn()),
-      cutoff = new Date(dataCutoff || nowFn())
+      cutoff = new Date(published.cutoff || dataCutoff || nowFn())
     if (cutoff <= midnight(today)) throw Error('STATISTICS_PENDING')
     await ensureRange(today, nextDay(today), { cutoff })
-    const entry = days.get(today)
+    const snap = effectiveSnapshot(published, cutoff)
+    const entry = snap.days.get(today)
     if (dayFailed(entry)) throw Error('SOURCE_FAILED')
     if (entry.legacy)
       return {
         ...mergeDailySummaries([summaryOf(entry)]),
         recordCount: null,
         cutoff: entry.cutoff,
-        revision,
+        revision: snap.revision,
         legacy: true,
       }
     const records = recordsOf(entry)
@@ -822,8 +920,8 @@ function createSharedUsageStatistics({
       models: aggregateByModel(records),
       projects: aggregateByProject(records),
       recordCount: records.length,
-      cutoff: dataCutoff,
-      revision,
+      cutoff: snap.cutoff,
+      revision: snap.revision,
     }
   }
   async function tick() {
@@ -856,8 +954,34 @@ function createSharedUsageStatistics({
     })
     return ticking
   }
+  async function preheat(cycles = []) {
+    const now = nowFn(),
+      today = dayKey(now),
+      currentMonth = today.slice(0, 7),
+      upper = new Date(Math.min(midnight(nextDay(today)).getTime(), now.getTime())),
+      keys = new Set()
+    for (const month of [currentMonth, shiftMonth(currentMonth, -1)]) {
+      try {
+        for (const key of dates(month + '-01', shiftMonth(month, 1) + '-01', upper)) keys.add(key)
+      } catch {
+        /* 非法日期只跳过这一段的预热 */
+      }
+    }
+    for (const cycle of cycles) {
+      if (!cycle?.start || !cycle?.end || !validDay(cycle.start) || !validDay(cycle.end) || cycle.end <= cycle.start) continue
+      try {
+        for (const key of dates(cycle.start, cycle.end, upper)) keys.add(key)
+      } catch {
+        /* 单张卡的周期日期坏了不挡别的卡预热 */
+      }
+    }
+    // 只读缓存文件，不扫日志；读到的合格日缓存放进 days，随任务结束发布成快照
+    for (const key of keys) await loadDay(key)
+  }
   async function bootstrap(cycles = []) {
     await discover()
+    // 先排轻量预热任务并发布快照，让启动时的慢 tick 期间页面能先读上次存下的数
+    await enqueue(() => preheat(cycles))
     if (!lastRunAt || nowFn().getTime() - Date.parse(lastRunAt) >= 300000) await tick()
     const today = dayKey(nowFn())
     if (earliestDate) {
@@ -886,7 +1010,7 @@ function createSharedUsageStatistics({
     async earliestLedgerDay() {
       await initialize()
       for (const key of (await storage.list()).sort()) {
-        const e = await loadDay(key)
+        const e = await readCachedDay(key)
         if (e && (e.legacy?.summary?.total > 0 || recordsOf(e).some((r) => FIELDS.some((f) => r[f] > 0)))) return key
       }
       if (!legacyReadFn) {

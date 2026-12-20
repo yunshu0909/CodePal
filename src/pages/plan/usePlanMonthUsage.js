@@ -5,7 +5,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { calculateCosts } from '../../store/costCalculator'
-import { pageMemory, useRemember } from '../../store/pageMemory'
 import { familyOf } from './channels'
 
 const SOURCE_FAMILIES = {
@@ -106,64 +105,117 @@ function beijingMonthOffset(offset) {
 }
 /**
  * @param {number} [statsRevision] @param {number} [priceRevision]
- * @param {{ready?: boolean, needsPreviousMonth?: boolean}} [options] ready=false 时等卡片读完再取；只有需要上月明细时才多取上月
+ * @param {{needsPreviousMonth?: boolean}} [options] 只有没填订阅费卡的本期起点在上月时，才在确认后再补取上月
  * @returns {{data: object|null, loading: boolean}} 合并本月（及需要时的上月）的 aggregateUsageCalendar 数据
  */
-export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, { ready = true, needsPreviousMonth = false } = {}) {
+export default function usePlanMonthUsage(statsRevision = 0, priceRevision = 0, { needsPreviousMonth = false } = {}) {
   const hasApi = typeof window !== 'undefined' && typeof window.electronAPI?.aggregateUsageCalendar === 'function'
-  const memory = pageMemory('plan-month-usage')
-  const [state, setState] = useState(() => {
-    const recalled = memory.value ?? null
-    return { data: recalled, loading: hasApi && recalled == null }
-  })
-  useRemember(memory, state.data)
-  const alive = useRef(true)
-  const ticket = useRef(0)
   const currentMonth = beijingMonthOffset(0)
   const previousMonth = beijingMonthOffset(-1)
-  const read = useCallback(async () => {
-    const api = typeof window !== 'undefined' ? window.electronAPI : null
-    if (typeof api?.aggregateUsageCalendar !== 'function') {
-      setState({ data: null, loading: false })
-      return
-    }
-    const my = ++ticket.current
-    setState((old) => ({ ...old, loading: old.data == null }))
-    try {
-      const [currentResult, previousResult] = await Promise.all([
-        Promise.resolve(api.aggregateUsageCalendar({ month: currentMonth })),
-        needsPreviousMonth
-          ? Promise.resolve(api.aggregateUsageCalendar({ month: previousMonth }))
-          : Promise.resolve(null),
-      ])
-      if (!alive.current || my !== ticket.current) return
-      const currentData = currentResult?.success ? currentResult.data : null
-      const previousData = previousResult?.success ? previousResult.data : null
-      const base = currentData || previousData
-      if (!base) {
-        setState((old) => ({ ...old, loading: false }))
-        return
-      }
-      const days = {
-        ...(previousData?.days && typeof previousData.days === 'object' ? previousData.days : {}),
-        ...(currentData?.days && typeof currentData.days === 'object' ? currentData.days : {}),
-      }
-      setState({ data: { ...base, days }, loading: false })
-    } catch {
-      if (!alive.current || my !== ticket.current) return
-      setState((old) => ({ ...old, loading: false }))
-    }
-  }, [currentMonth, previousMonth, needsPreviousMonth])
+  const monthsKey = `${currentMonth}|${previousMonth}`
+  const refreshKey = `${monthsKey}|${statsRevision}|${priceRevision}`
+  const [state, setState] = useState(() => ({
+    current: null,
+    previous: null,
+    pendingCurrent: hasApi,
+    pendingPrevious: false,
+  }))
+  const alive = useRef(true)
+  const currentTicket = useRef(0)
+  const previousTicket = useRef(0)
+  const lastComplete = useRef(null)
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
-      ticket.current += 1
+      currentTicket.current += 1
+      previousTicket.current += 1
     }
   }, [])
+  // 先立即取本月，不等待任何付费卡的用量查询
   useEffect(() => {
-    if (!ready) return
-    void read()
-  }, [read, statsRevision, priceRevision, ready])
-  return state
+    const api = typeof window !== 'undefined' ? window.electronAPI : null
+    if (typeof api?.aggregateUsageCalendar !== 'function') {
+      setState((old) => ({
+        ...old,
+        current: { month: currentMonth, key: refreshKey, data: null, error: true },
+        pendingCurrent: false,
+      }))
+      return
+    }
+    const my = ++currentTicket.current
+    setState((old) => ({ ...old, pendingCurrent: true }))
+    Promise.resolve(api.aggregateUsageCalendar({ month: currentMonth }))
+      .then((result) => {
+        if (!alive.current || my !== currentTicket.current) return
+        setState((old) => ({
+          ...old,
+          pendingCurrent: false,
+          current: { month: currentMonth, key: refreshKey, data: result?.success ? result.data : null, error: !result?.success },
+        }))
+      })
+      .catch(() => {
+        if (!alive.current || my !== currentTicket.current) return
+        setState((old) => ({
+          ...old,
+          pendingCurrent: false,
+          current: { month: currentMonth, key: refreshKey, data: null, error: true },
+        }))
+      })
+  }, [currentMonth, refreshKey])
+  // 确认本期起点在上月后再补取上月；不需要时清掉旧的上月结果
+  useEffect(() => {
+    if (!needsPreviousMonth) {
+      previousTicket.current += 1
+      setState((old) => (old.previous === null && !old.pendingPrevious ? old : { ...old, previous: null, pendingPrevious: false }))
+      return
+    }
+    const api = typeof window !== 'undefined' ? window.electronAPI : null
+    if (typeof api?.aggregateUsageCalendar !== 'function') return
+    const my = ++previousTicket.current
+    setState((old) => ({ ...old, pendingPrevious: true }))
+    Promise.resolve(api.aggregateUsageCalendar({ month: previousMonth }))
+      .then((result) => {
+        if (!alive.current || my !== previousTicket.current) return
+        setState((old) => ({
+          ...old,
+          pendingPrevious: false,
+          previous: { month: previousMonth, key: refreshKey, data: result?.success ? result.data : null, error: !result?.success },
+        }))
+      })
+      .catch(() => {
+        if (!alive.current || my !== previousTicket.current) return
+        setState((old) => ({
+          ...old,
+          pendingPrevious: false,
+          previous: { month: previousMonth, key: refreshKey, data: null, error: true },
+        }))
+      })
+  }, [needsPreviousMonth, previousMonth, refreshKey])
+  const freshCurrent =
+    state.current?.month === currentMonth && state.current?.key === refreshKey ? state.current : null
+  const freshPrevious =
+    state.previous?.month === previousMonth && state.previous?.key === refreshKey ? state.previous : null
+  let freshData = null
+  if (freshCurrent?.data) {
+    if (!needsPreviousMonth) freshData = freshCurrent.data
+    else if (freshPrevious?.data) {
+      freshData = {
+        ...freshCurrent.data,
+        days: {
+          ...(freshPrevious.data.days && typeof freshPrevious.data.days === 'object' ? freshPrevious.data.days : {}),
+          ...(freshCurrent.data.days && typeof freshCurrent.data.days === 'object' ? freshCurrent.data.days : {}),
+        },
+      }
+    }
+  }
+  if (freshData) lastComplete.current = { monthsKey, needsPreviousMonth, data: freshData }
+  const reusable =
+    !freshData && lastComplete.current?.monthsKey === monthsKey && (!needsPreviousMonth || lastComplete.current.needsPreviousMonth)
+      ? lastComplete.current.data
+      : null
+  const data = freshData || reusable
+  const pending = state.pendingCurrent || (needsPreviousMonth && state.pendingPrevious)
+  const loading = hasApi && !data && (pending || (needsPreviousMonth && !freshPrevious))
+  return { data, loading }
 }
