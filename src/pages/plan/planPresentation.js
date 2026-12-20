@@ -1,114 +1,318 @@
 /**
- * Plan card display contract.
- * - Round only visible amounts, never cost arithmetic or ordering.
- * - Lifecycle messages override ordinary profit descriptions.
- * - Incomplete numbers (records start mid-cycle, missing prices) explain themselves and are never red.
+ * 订阅管理页的显示契约（3.0.1 D4，P-01～P-10）。
+ * - 倍数一位小数，≥100 取整；金额一律美元显示，人民币套餐按这期汇率折美元。
+ * - 一张卡多个状态只显示一个标签：读不出 ＞ 没填订阅费 ＞ 缺价 ＞ 快到期。
+ * - 折合价是算出来的，只写「折合约」，不写花了 / 省了。
  * @module pages/plan/planPresentation
  */
-const DAYS = 86400000;
-const days = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / DAYS);
-/** @param {number|null} value API/subscription ratio. @returns {string} Original rounded multiplier. */
-export function formatMultiplier(value) {
-  return typeof value !== 'number' || !Number.isFinite(value) ? '—' : value >= 10 ? Math.round(value) + '×' : value.toFixed(1) + '×';
+import { providerLabel, sourceLabel } from './channels'
+
+const DAYS = 86400000
+/** @param {string} a @param {string} b @returns {number} b - a（天） */
+export function daysBetween(a, b) {
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / DAYS)
 }
-/** @param {number|null} value USD. @returns {string} Original integer USD format or dash. */
+/** @param {number|null} value 折合 / 订阅费 @returns {string} 一位小数，≥100 取整，算不出横杠 */
+export function formatMultiplier(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  if (value >= 100) return Math.round(value).toLocaleString('en-US') + '×'
+  return value.toFixed(1) + '×'
+}
+/** @param {number|null} value USD @returns {string} 取整美元或横杠（保留旧导出） */
 export function formatUSD(value) {
-  return typeof value !== 'number' || !Number.isFinite(value) ? '—' : '$' + Math.round(value).toLocaleString('en-US');
+  return typeof value !== 'number' || !Number.isFinite(value) ? '—' : '$' + Math.round(value).toLocaleString('en-US')
+}
+/**
+ * 订阅卡 / 未归列表里的美元金额：≥100 取整千分位，≥1 取整，<1 保留两位。
+ * @param {number|null} value USD @returns {string}
+ */
+export function formatUsdAmount(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  if (value >= 100) return '$' + Math.round(value).toLocaleString('en-US')
+  if (value >= 1) return '$' + Math.round(value)
+  if (value > 0) return '$' + value.toFixed(2)
+  return '$0'
+}
+/** @param {number|null} value 金额（美元，可带两位小数） @returns {string} 订阅费显示 */
+export function formatFee(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  if (Number.isInteger(value)) return '$' + value.toLocaleString('en-US')
+  return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 /** @param {'USD'|'CNY'} [currency] @returns {string} 币种符号 */
 export function currencySymbol(currency) {
-  return currency === 'CNY' ? '¥' : '$';
+  return currency === 'CNY' ? '¥' : '$'
 }
-/** @param {number|null} value 金额（已是该币种）. @param {'USD'|'CNY'} [currency] @returns {string} 取整金额或横杠 */
+/** @param {number|null} value 金额（已是该币种） @param {'USD'|'CNY'} [currency] @returns {string} 取整金额或横杠 */
 export function formatMoney(value, currency = 'USD') {
-  return typeof value !== 'number' || !Number.isFinite(value) ? '—' : currencySymbol(currency) + Math.round(value).toLocaleString('en-US');
+  return typeof value !== 'number' || !Number.isFinite(value) ? '—' : currencySymbol(currency) + Math.round(value).toLocaleString('en-US')
 }
 /**
- * 价格表统一是美元；人民币套餐把等价 API 费用按汇率换成人民币，和订阅费同一币种比。
- * @param {object|null} usage 周期查询结果 @param {'USD'|'CNY'} currency @returns {object|null}
+ * 这期订阅费按这期汇率折成美元（界面统一美元显示）。
+ * @param {object|null} cycle @param {'USD'|'CNY'} [currency] @returns {number|null}
  */
+export function feeInUSD(cycle, currency = 'USD') {
+  const price = cycle?.price
+  if (typeof price !== 'number' || !Number.isFinite(price)) return null
+  if (currency !== 'CNY') return price
+  const rate = cycle?.exchangeRate
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? price / rate : price
+}
+/** @param {object|null} usage @param {'USD'|'CNY'} currency @returns {object|null} 旧导出保留 */
 export function usageInCurrency(usage, currency) {
-  if (!usage || currency !== 'CNY') return usage;
-  const rate = usage.exchangeRate;
-  const conv = v => typeof v === 'number' && Number.isFinite(v) && rate ? v * rate : typeof v === 'number' && !rate ? null : v;
-  return { ...usage, total: conv(usage.total), models: (usage.models || []).map(m => ({ ...m, cost: conv(m.cost) })) };
+  if (!usage || currency !== 'CNY') return usage
+  const rate = usage.exchangeRate
+  const conv = (v) => (typeof v === 'number' && Number.isFinite(v) && rate ? v * rate : typeof v === 'number' && !rate ? null : v)
+  return { ...usage, total: conv(usage.total), models: (usage.models || []).map((m) => ({ ...m, cost: conv(m.cost) })) }
 }
-/** @param {string} date Calendar date. @returns {string} MM.DD. */
+/** @param {string} date YYYY-MM-DD @returns {string} MM.DD */
 export function monthDay(date) {
-  return date?.slice(5).replace('-', '.') || '';
+  return date?.slice(5).replace('-', '.') || ''
 }
-/** @param {object} data Committed plan and selected server cycle result. @returns {object} Card presentation. */
-export function describePlan({
-  plan,
-  cycle,
-  usage,
-  today,
-  loading = false,
-  error = null,
-  currency = 'USD'
-}) {
-  if (!cycle || !plan.cycles?.length) return {
-    state: 'unset',
-    multiplier: '—',
-    subtitle: '填订阅费后计算',
-    total: null,
-    models: [],
-    badge: '',
-    progress: 0
-  };
-  const history = cycle.id ? cycle.id !== plan.cycles.at(-1).id : cycle.start !== plan.cycles.at(-1).start;
-  const state = history ? 'history' : plan.stopped ? 'paused' : today >= cycle.end ? 'expired' : 'active';
-  const total = error ? null : usage?.total ?? null;
-  const ratio = total === null ? null : total / cycle.price;
-  const recordsFrom = error ? null : usage?.recordsFrom || null;
-  const missingCount = error ? 0 : usage?.missingCount || 0;
-  // 数字不全时不下「没回本」的结论
-  const bad = ratio !== null && ratio < 1 && total > 0 && !recordsFrom && !missingCount;
-  const n = days(today, cycle.end),
-    duration = days(cycle.start, cycle.end),
-    warning = state === 'active' && n >= 1 && n <= 3;
-  const badge = state === 'history' ? '已结束' : state === 'paused' ? '已停' : state === 'expired' ? '已到期 · 待确认' : warning ? '快到期' : '';
-  // 副行一次只放一句：状态话 > 记录从 > 缺价格 > 还差 / 省了
-  let subtitle = recordsFrom ? `记录从 ${monthDay(recordsFrom)} 起` : missingCount ? `${missingCount} 个模型缺价格，未计入` : total > 0 ? bad ? `还差 ${formatMoney(cycle.price - total, currency)} 回本` : ratio >= 1 ? `省了 ${formatMoney(total - cycle.price, currency)}` : '' : '';
-  if (loading) subtitle = '正在统计…';
-  if (state === 'paused') subtitle = '已停 · 最后一期结果';else if (state === 'expired') subtitle = '这期续了吗？';
-  const remaining = state === 'history' ? `已结束 · ${duration} 天` : state === 'paused' ? '已停' : state === 'expired' ? `${monthDay(cycle.end)} 已到期` : n === 1 ? '今天到期' : `还剩 ${n} 天`;
-  return {
-    state,
-    badge,
-    warning,
-    bad,
-    estimated: cycle.estimated === true,
-    multiplier: formatMultiplier(ratio),
-    subtitle,
-    total,
-    models: error ? [] : usage?.models || [],
-    remaining,
-    progress: state === 'active' ? Math.min(1, Math.max(0, days(cycle.start, today) / duration)) : 1
-  };
+/** @param {string} start @param {string} end @returns {string} MM.DD–MM.DD */
+export function formatRange(start, end) {
+  return `${monthDay(start)}–${monthDay(end)}`
 }
-/** @param {Array<object>} models Sorted precise costs. @param {number|null} total Known subtotal. @returns {Array<object>} Six rows and aggregate other, preserving null prices. */
+/** @param {number} day @returns {string} 1 月 / 12 月 */
+export function monthNumber(day) {
+  return `${Number(String(day).slice(5, 7))}月`
+}
+/** @param {object} cycle @param {boolean} isCurrent @returns {string} 柱下月份 */
+export function cycleMonthLabel(cycle, isCurrent) {
+  if (isCurrent) return '本期'
+  return `${monthNumber(cycle.start)}${cycle.estimated ? '·估' : ''}`
+}
+/** @param {object} failed @returns {string} 读失败原因（接口 A 约定） */
+export function failedReasonText(failed) {
+  const code = failed?.code
+  const path = failed?.path || ''
+  if (code === 'EACCES' || code === 'EPERM') return `没有权限读 ${path}`.trim()
+  return `读取出错（${code || 'UNKNOWN'}）`
+}
+/** @param {Array<object>} failedSources @returns {string} 这期读不出的来源说明 */
+export function failedLineText(failedSources) {
+  return (failedSources || []).map((f) => `${sourceLabel(f.id)} 的记录读不出：${failedReasonText(f)}`).join('；')
+}
+/** @param {object} row 未算进订阅的用量行（接口 D） @returns {string} 为什么没算进去 */
+export function reasonText(row) {
+  switch (row?.reason) {
+    case 'no-plan': return '本机没有对应的订阅'
+    case 'explicit-only': return '记录里分不清是订阅还是按量（CodePal 后台调用）'
+    case 'needs-provider': return `记录里分不清走 ${sourceLabel(row.source)} 官方还是千帆（旧记录没写供应商）`
+    case 'tie': return '两份订阅都对得上，分不清算哪份'
+    case 'payg': return '你选了按量付费'
+    default: return ''
+  }
+}
+/** @param {object} row @returns {boolean} 分不清的三种原因用橙字 */
+export function isAmbiguousReason(row) {
+  return ['explicit-only', 'needs-provider', 'tie'].includes(row?.reason)
+}
+/**
+ * 历史接口不可用（旧主进程 / 测试只给了 queryPlan）时，用账本周期的价格和本期用量拼出可显示的列表。
+ * 往期的折合拿不到，不编数。
+ * @param {object} plan @param {object|null} usage @param {'USD'|'CNY'} currency @returns {Array<object>}
+ */
+export function fallbackCycles(plan, usage, currency = 'USD') {
+  const list = Array.isArray(plan?.cycles) ? plan.cycles : []
+  if (!list.length) return []
+  const lastIndex = list.length - 1
+  return list.map((cycle, index) => {
+    if (index !== lastIndex) {
+      return {
+        ...cycle, current: false, estimated: cycle.estimated === true,
+        valueUSD: null, multiplier: null, breakevenDay: null, missingModels: [], failedSources: [], exchangeRate: null
+      }
+    }
+    const missingModels = (usage?.models || []).filter((m) => m.cost === null).map((m) => m.name)
+    const valueUSD = typeof usage?.total === 'number' && Number.isFinite(usage.total) ? usage.total : null
+    const rate = typeof usage?.exchangeRate === 'number' && usage.exchangeRate > 0 ? usage.exchangeRate : null
+    const fee = feeInUSD({ ...cycle, exchangeRate: rate }, currency)
+    return {
+      ...cycle, current: true, estimated: cycle.estimated === true,
+      valueUSD,
+      multiplier: valueUSD === null || !fee ? null : valueUSD / fee,
+      breakevenDay: null,
+      missingModels,
+      failedSources: [],
+      exchangeRate: rate,
+      ...(usage?.recordsFrom ? { recordsFrom: usage.recordsFrom } : {})
+    }
+  })
+}
+/** @param {Array<object>} cycles @returns {Array<object>} 补默认字段，按接口 C */
+export function normalizeCycles(cycles, currency = 'USD') {
+  const list = Array.isArray(cycles) ? cycles : []
+  return list.map((cycle, index) => {
+    const current = index === list.length - 1
+    const missingModels = Array.isArray(cycle.missingModels) ? cycle.missingModels : []
+    const failedSources = Array.isArray(cycle.failedSources) ? cycle.failedSources : []
+    const valueUSD = typeof cycle.valueUSD === 'number' && Number.isFinite(cycle.valueUSD) ? cycle.valueUSD : null
+    const rate = typeof cycle.exchangeRate === 'number' && Number.isFinite(cycle.exchangeRate) ? cycle.exchangeRate : null
+    const fee = feeInUSD({ ...cycle, exchangeRate: rate }, currency)
+    const multiplier = typeof cycle.multiplier === 'number' && Number.isFinite(cycle.multiplier)
+      ? cycle.multiplier
+      : valueUSD === null || !fee ? null : valueUSD / fee
+    return {
+      ...cycle,
+      current,
+      estimated: cycle.estimated === true,
+      valueUSD,
+      multiplier,
+      breakevenDay: typeof cycle.breakevenDay === 'number' && Number.isFinite(cycle.breakevenDay) ? cycle.breakevenDay : null,
+      missingModels,
+      failedSources,
+      unverifiable: cycle.unverifiable === true,
+      exchangeRate: rate
+    }
+  })
+}
+/**
+ * 没填订阅费时算本期起点：有扣费日就从这个扣费日算，没有就按本月整月。
+ * @param {object} plan @param {object} metadata @param {string} today YYYY-MM-DD
+ * @returns {{start: string, withDay: boolean}}
+ */
+export function noFeePeriod(plan, metadata, today) {
+  const day = Number.isInteger(plan?.billingDay) ? plan.billingDay : metadata?.suggestedBillingDay
+  const [y, m, d] = today.split('-').map(Number)
+  if (Number.isInteger(day) && day >= 1 && day <= 31) {
+    const dim = new Date(Date.UTC(y, m, 0)).getUTCDate()
+    const thisBoundary = `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, dim)).padStart(2, '0')}`
+    if (thisBoundary <= today) return { start: thisBoundary, withDay: true }
+    const prev = new Date(Date.UTC(y, m - 2, 1))
+    const py = prev.getUTCFullYear(), pm = prev.getUTCMonth() + 1
+    const pdim = new Date(Date.UTC(py, pm, 0)).getUTCDate()
+    return { start: `${py}-${String(pm).padStart(2, '0')}-${String(Math.min(day, pdim)).padStart(2, '0')}`, withDay: true }
+  }
+  return { start: `${y}-${String(m).padStart(2, '0')}-01`, withDay: false }
+}
+/** @param {number} tokens @returns {string} 0 写 0；剩下的走 formatToken（在组件里传入） */
+export function describeNoFeeHint({ plan, metadata, today, tokens, cost, formatToken }) {
+  const period = noFeePeriod(plan, metadata, today)
+  const tok = formatToken(tokens || 0)
+  const amount = formatUsdAmount(cost)
+  if (period.withDay) return `填了以后显示这一期值回几倍。本期 ${monthDay(period.start)} 起已用 ${tok}，折合约 ${amount}`
+  return `填了以后显示这一期值回几倍。本月已用 ${tok}，折合约 ${amount}；填了扣费日再按本期算`
+}
+/**
+ * 卡片视图：状态、标签、选中那期的数字和副行。
+ * @param {object} input plan / normalized cycles / selectedIndex / today / metadata / currency / monthUsage
+ * @returns {object}
+ */
+export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadata, currency = 'USD', monthUsage = null, formatToken = (n) => String(n) }) {
+  const planCycles = Array.isArray(plan?.cycles) ? plan.cycles : []
+  const hasFee = Boolean(
+    planCycles.length
+    && typeof plan.price === 'number' && Number.isFinite(plan.price) && plan.price > 0
+    && Number.isInteger(plan.billingDay) && plan.billingDay >= 1 && plan.billingDay <= 31
+  )
+  const list = normalizeCycles(cycles, currency)
+  const currentIndex = list.length ? list.length - 1 : -1
+  const safeSelected = Number.isInteger(selectedIndex) && selectedIndex >= 0 && selectedIndex < list.length ? selectedIndex : currentIndex
+  const selected = safeSelected >= 0 ? list[safeSelected] : null
+  const current = currentIndex >= 0 ? list[currentIndex] : null
+  const isCurrent = safeSelected === currentIndex
+  const paused = Boolean(plan?.stopped) && hasFee
+  const expired = Boolean(hasFee && !paused && current && today >= current.end)
+  const daysLeft = current ? daysBetween(today, current.end) : null
+
+  const currentFail = Boolean(current && (current.failedSources.length > 0 || current.unverifiable))
+  const currentMissing = Boolean(current && current.missingModels.length > 0)
+  let tag = null
+  if (currentFail) tag = { text: '读不出', tone: 'red' }
+  else if (!hasFee) tag = { text: '没填订阅费', tone: 'gray' }
+  else if (currentMissing) tag = { text: '缺价', tone: 'orange' }
+  else if (expired) tag = { text: '已到期 · 待确认', tone: 'red' }
+  else if (paused) tag = { text: '已停', tone: 'gray' }
+  else if (daysLeft !== null) tag = { text: `还剩 ${Math.max(0, daysLeft)} 天`, tone: daysLeft <= 3 ? 'orange' : 'gray' }
+
+  const buttonLabel = hasFee ? '改价格' : '填订阅费'
+  const state = !hasFee ? 'unset' : paused ? 'paused' : expired ? 'expired' : 'active'
+
+  const selectedFail = Boolean(selected && (selected.failedSources.length > 0 || selected.unverifiable))
+  const fullMissing = Boolean(selected && !selectedFail && selected.missingModels.length > 0 && selected.valueUSD === null)
+  const partialMissing = Boolean(selected && !selectedFail && !fullMissing && selected.missingModels.length > 0)
+  const fee = selected ? feeInUSD(selected, currency) : null
+  const shortfall = selected && fee !== null && selected.valueUSD !== null ? fee - selected.valueUSD : null
+
+  const result = {
+    hasFee, state, paused, expired, daysLeft, tag, buttonLabel, list, currentIndex, selectedIndex: safeSelected,
+    selected, current, isCurrent, selectedFail, fullMissing, partialMissing, fee,
+    rangeText: selected ? formatRange(selected.start, selected.end) : '',
+    multiplierText: selected ? formatMultiplier(selected.multiplier) : '—',
+    heroPrefix: partialMissing ? '至少 ' : '',
+    breaker: null,
+    feeText: selected ? `折合约 ${formatUsdAmount(selected.valueUSD)} / 订阅费 ${formatFee(fee)}${selected.estimated ? '（估）' : ''}` : '',
+    missingText: selected && selected.missingModels.length ? `${selected.missingModels.join('、')} 没有 API 价` : '',
+    failLines: selectedFail
+      ? (selected.failedSources.length
+          ? selected.failedSources.map((f) => `${sourceLabel(f.id)} 的记录读不出：${failedReasonText(f)}`)
+          : ['这期的记录分不出工具，算不出比例'])
+      : [],
+    noFeeHint: ''
+  }
+  if (!hasFee) {
+    result.noFeeHint = describeNoFeeHint({ plan, metadata, today, tokens: monthUsage?.tokens || 0, cost: monthUsage?.cost ?? null, formatToken })
+  }
+  if (selected && !selectedFail && !fullMissing) {
+    if (selected.breakevenDay !== null) {
+      result.breaker = { tone: 'green', text: `第 ${selected.breakevenDay} 天${isCurrent ? '就' : ''}回本` }
+    } else if (shortfall !== null && shortfall > 0) {
+      result.breaker = { tone: 'orange', text: isCurrent ? `还差 ${formatUsdAmount(shortfall)} 回本` : '那期没回本' }
+    }
+  }
+  return result
+}
+/** @param {Array<object>} models Sorted precise costs. @param {number|null} total Known subtotal. @returns {Array<object>} 旧导出保留 */
 export function visibleModels(models, total) {
-  const ordered = [...(models || [])].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || a.name.localeCompare(b.name));
-  let rows = ordered.slice(0, 6);
+  const ordered = [...(models || [])].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || a.name.localeCompare(b.name))
+  let rows = ordered.slice(0, 6)
   if (ordered.length > 6) {
-    // 缺价模型要能点开补价，不能被折进「其他」；它们占住可见行，挤出的是金额最小的已知模型
-    // 有已计价模型时至少留一行给金额最高的那个，缺价行最多占 5 行
-    const priced = ordered.filter(x => x.cost !== null);
-    const missing = ordered.filter(x => x.cost === null).slice(0, priced.length ? 5 : 6);
-    const shown = [...priced.slice(0, 6 - missing.length), ...missing];
-    rows = shown;
-    const rest = ordered.filter(x => !shown.includes(x)),
-      known = rest.filter(x => x.cost !== null);
+    const priced = ordered.filter((x) => x.cost !== null)
+    const missing = ordered.filter((x) => x.cost === null).slice(0, priced.length ? 5 : 6)
+    const shown = [...priced.slice(0, 6 - missing.length), ...missing]
+    rows = shown
+    const rest = ordered.filter((x) => !shown.includes(x)),
+      known = rest.filter((x) => x.cost !== null)
     rows.push({
       name: `其他 ${rest.length} 个`,
       cost: known.length ? known.reduce((s, x) => s + x.cost, 0) : null,
       other: true
-    });
+    })
   }
   return rows.map((row, index) => ({
     ...row,
     index,
     fraction: row.cost !== null && total > 0 ? Math.min(1, Math.max(0, row.cost / total)) : 0
-  }));
+  }))
+}
+/** @param {object} input 旧签名保留（测试或外部引用），返回旧描述 */
+export function describePlan({ plan, cycle, usage, today, loading = false, error = null, currency = 'USD' }) {
+  if (!cycle || !plan.cycles?.length) {
+    return { state: 'unset', multiplier: '—', subtitle: '填订阅费后计算', total: null, models: [], badge: '', progress: 0 }
+  }
+  const history = cycle.id ? cycle.id !== plan.cycles.at(-1).id : cycle.start !== plan.cycles.at(-1).start
+  const state = history ? 'history' : plan.stopped ? 'paused' : today >= cycle.end ? 'expired' : 'active'
+  const total = error ? null : usage?.total ?? null
+  const ratio = total === null ? null : total / cycle.price
+  const recordsFrom = error ? null : usage?.recordsFrom || null
+  const missingCount = error ? 0 : usage?.missingCount || 0
+  const bad = ratio !== null && ratio < 1 && total > 0 && !recordsFrom && !missingCount
+  const n = daysBetween(today, cycle.end), duration = daysBetween(cycle.start, cycle.end)
+  const warning = state === 'active' && n >= 1 && n <= 3
+  const badge = state === 'history' ? '已结束' : state === 'paused' ? '已停' : state === 'expired' ? '已到期 · 待确认' : warning ? '快到期' : ''
+  let subtitle = recordsFrom ? `记录从 ${monthDay(recordsFrom)} 起` : missingCount ? `${missingCount} 个模型缺价格，未计入` : total > 0 ? bad ? `还差 ${formatMoney(cycle.price - total, currency)} 回本` : ratio >= 1 ? `省了 ${formatMoney(total - cycle.price, currency)}` : '' : ''
+  if (loading) subtitle = '正在统计…'
+  if (state === 'paused') subtitle = '已停 · 最后一期结果'; else if (state === 'expired') subtitle = '这期续了吗？'
+  const remaining = state === 'history' ? `已结束 · ${duration} 天` : state === 'paused' ? '已停' : state === 'expired' ? `${monthDay(cycle.end)} 已到期` : n === 1 ? '今天到期' : `还剩 ${n} 天`
+  return {
+    state, badge, warning, bad, estimated: cycle.estimated === true,
+    multiplier: formatMultiplier(ratio), subtitle, total,
+    models: error ? [] : usage?.models || [], remaining,
+    progress: state === 'active' ? Math.min(1, Math.max(0, daysBetween(cycle.start, today) / duration)) : 1
+  }
+}
+/** @param {object} row @returns {string} 未归行标签 */
+export function channelLabel(row) {
+  return `${sourceLabel(row?.source)} · ${providerLabel(row?.provider)}`
 }

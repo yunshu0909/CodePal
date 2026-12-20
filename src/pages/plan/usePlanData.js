@@ -32,7 +32,7 @@ const empty = (planId, name) => ({
   today: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
   cycle: null,
   usage: null,
-  loading: false,
+  loading: true,
   error: null,
   acting: false
 });
@@ -50,7 +50,7 @@ const complete = card => !card.loading && (!card.cycle || Boolean(card.usage));
  * @param {Array<{id: string, name: string}>} [plans] 套餐清单（顺序即卡片顺序）；清单变了由调用方换 key 重挂
  * @returns {object} Ordered cards with trusted IPC callbacks.
  */
-export default function usePlanData(notify, plans = DEFAULT_PLANS) {
+export default function usePlanData(notify, plans = DEFAULT_PLANS, onStats) {
   const IDS = plans.map(p => p.id);
   const NAMES = Object.fromEntries(plans.map(p => [p.id, p.name]));
   const memory = pageMemory('plan');
@@ -197,7 +197,10 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
   useEffect(() => {
     alive.current = true;
     IDS.forEach(id => void refresh(id));
-    const remove = window.electronAPI?.onUsageStatisticsChanged?.(() => IDS.forEach(id => void refresh(id, true)));
+    const remove = window.electronAPI?.onUsageStatisticsChanged?.(() => {
+      onStats?.();
+      IDS.forEach(id => void refresh(id, true));
+    });
     return () => {
       alive.current = false;
       IDS.forEach(id => {
@@ -206,7 +209,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
       });
       if (typeof remove === 'function') remove();
     };
-  }, [refresh]);
+  }, [refresh, onStats]);
   // seen：用户点的时候看着的那张卡的账本版本和最后一期（续费 / 停 / 改已结束周期价格用）。
   // 切回时垫着上次的卡，它可能比刚读到的旧：按看到的提交，账本在别处变过主进程就拒绝
   const mutate = useCallback((id, kind, value, operationId, seen) => {
@@ -265,7 +268,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
         release(id);
         if (apply(id, result.data, kind === 'action')) void query(id);
         if (changed && kind !== 'action') toast.current?.({
-          message: `${NAMES[id]} 订阅已更新`,
+          message: '已保存',
           type: 'success'
         });
         return result;
@@ -274,7 +277,7 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
           loading: false
         }));
         toast.current?.({
-          message: `${NAMES[id]} 订阅更新失败`,
+          message: kind === 'save' ? '保存失败' : `${NAMES[id]} 订阅更新失败`,
           type: 'error'
         });
         // 被拒（账本在别处变过）或没写成：垫着的卡留着，马上重读一次，卡片不停在「—」

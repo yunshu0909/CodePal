@@ -7,11 +7,11 @@
 export const SOURCE_LABELS = {
   claude: 'Claude Code',
   codex: 'Codex',
-  agy: 'agy',
+  agy: 'Antigravity',
   zcode: 'ZCode',
   kimi: 'Kimi Code',
   minimax: 'MiniMax Code',
-  dsh: 'dsh',
+  dsh: 'DeepSeek Harness',
   codepal: 'CodePal 后台调用',
 }
 

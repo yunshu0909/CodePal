@@ -1,322 +1,273 @@
-/** Original compact Plan card with independent source/lifecycle states, ended-cycle pricing and missing model prices. @module pages/plan/PlanCard */
+/**
+ * 订阅卡（3.0.1 D4，P-01～P-06）：名字 + 标签 + 改价格/填订阅费，本期倍数、回本天数、往期细柱。
+ * - 往期数据走 planHistory；旧主进程没有 planHistory 时用账本 + queryPlan 兜底。
+ * - 点往期柱把大数和副行换成那一期；选中只在本页里保留，切页回到本期。
+ * @module pages/plan/components/PlanCard
+ */
 import React, { useCallback, useState } from 'react'
 import Button from '../../../components/Button/Button'
-import { currencySymbol, describePlan, formatMoney, monthDay, usageInCurrency, visibleModels } from '../planPresentation'
-import { routeLabel } from '../channels'
-import ChannelPopover from './ChannelPopover'
-import CycleNav from './CycleNav'
-import CyclePricePopover from './CyclePricePopover'
-import ModelPricePopover from './ModelPricePopover'
-import PlanSettingsPopover from './PlanSettingsPopover'
-const NAME = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-}
-/** @param {object} props Committed snapshot and cycle result. @returns {JSX.Element} Design-replica card. */
+import usePlanHistory from '../usePlanHistory'
+import { summarizePlanUsage } from '../usePlanMonthUsage'
+import { formatToken } from '../../usage/calendarUtils'
+import {
+  buildPlanView, cycleMonthLabel, fallbackCycles, formatMultiplier, formatRange, monthDay, noFeePeriod
+} from '../planPresentation'
+import PlanPricePopover from './PlanPricePopover'
+import MissingPricePopover from './MissingPricePopover'
+
+const makeOperationId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`
+
+/** @param {object} props @returns {JSX.Element} */
 export default function PlanCard({
   planId,
-  name = NAME[planId],
+  name = planId,
   plan,
   metadata,
   today,
-  cycle,
   usage,
   loading = false,
   error = null,
   acting = false,
   onSave,
   onAction,
-  onNavigate,
-  onSaveCyclePrice,
-  onRefreshPrice,
-  onSaveLocalPrice,
-  onClearLocalPrice,
   currency = 'USD',
   templateId = planId,
   catalogPlan = null,
-  keyHints = [],
-  onSavePlan,
-  onRemovePlan,
-  currencyLocked = false,
+  revision = 0,
+  statsRevision = 0,
+  monthUsage = null,
 }) {
-  const [settings, setSettings] = useState(false)
-  const [channels, setChannels] = useState(false)
-  const closeChannels = useCallback(() => setChannels(false), [])
-  // 人民币套餐：等价 API 费用按汇率换成人民币，和订阅费同币种比
-  const money = (value) => formatMoney(value, currency)
-  const shownUsage = usageInCurrency(usage, currency)
-  // 同一时间只开一个模型价格弹层，按模型 key 记
-  const [pricing, setPricing] = useState(null)
-  const close = useCallback(() => setSettings(false), [])
-  const closePricing = useCallback(() => setPricing(null), [])
-  const view = describePlan({
+  const history = usePlanHistory(planId, { version: plan?.version, revision, statsRevision })
+  const [selectedIndex, setSelectedIndex] = useState(-1)
+  const [priceOpen, setPriceOpen] = useState(false)
+  const [missingOpen, setMissingOpen] = useState(false)
+  const closePrice = useCallback(() => setPriceOpen(false), [])
+  const closeMissing = useCallback(() => setMissingOpen(false), [])
+
+  const planCycles = Array.isArray(plan?.cycles) ? plan.cycles : []
+  const routes = Array.isArray(catalogPlan?.routes) ? catalogPlan.routes : []
+  let cycles
+  if (history.supported && history.cycles !== null) cycles = history.cycles
+  else if (history.supported && !history.error) cycles = null
+  else cycles = fallbackCycles(plan, usage, currency)
+
+  const period = noFeePeriod(plan, metadata, today)
+  const monthSummary = monthUsage && cycles !== null
+    ? summarizePlanUsage(monthUsage, { ...plan, routes }, period.start)
+    : { tokens: 0, cost: 0 }
+
+  const view = buildPlanView({
     plan,
-    cycle,
-    usage: shownUsage,
+    cycles: cycles || [],
+    selectedIndex,
     today,
-    loading,
-    error,
+    metadata,
     currency,
+    monthUsage: monthSummary,
+    formatToken,
   })
-  const unset = view.state === 'unset'
-  const rows = visibleModels(view.models, view.total)
-  const history = view.state === 'history'
-  const icon =
-    templateId === 'claude' ? (
-      <path d="M3 12 8 3l5 9M5 9h6" />
-    ) : (
-      templateId === 'codex' ? (
-        <>
-          <path d="M4 5l4-2 4 2v6l-4 2-4-2zM8 3v10M4 5l4 2 4-2" />
-        </>
-      ) : (
-        <path d="M3 13h10M5 10.5V6M8 10.5V3.5M11 10.5V8" />
-      )
-    )
-  const progressClass =
-    view.state === 'expired'
-      ? 'plan-dead'
-      : view.state === 'history' || view.state === 'paused'
-        ? 'plan-off'
-        : view.warning
-          ? 'plan-warn'
-          : ''
+  const pending = Boolean(loading || (cycles === null && view.hasFee))
+  const selected = view.selected
+  const missingModels = selected?.missingModels || []
+
+  const retry = useCallback(async () => {
+    const api = typeof window !== 'undefined' ? window.electronAPI : null
+    const day = today || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    try {
+      if (typeof api?.aggregateUsageCalendar === 'function') {
+        await api.aggregateUsageCalendar({ month: day.slice(0, 7), retryDate: day })
+      }
+    } catch {}
+    await history.refetch?.()
+  }, [today, history])
+
+  const priceButton = (
+    <span className="plan-price-anchor">
+      <Button size="sm" onClick={() => setPriceOpen((old) => !old)}>{view.buttonLabel}</Button>
+      {priceOpen && (
+        <PlanPricePopover
+          name={name}
+          plan={plan}
+          metadata={metadata}
+          currency={currency}
+          routes={routes}
+          onSave={(settings) => onSave?.(settings, makeOperationId())}
+          onClose={closePrice}
+        />
+      )}
+    </span>
+  )
+
+  const missingRow = (
+    <div className="np-hstack plan-missing-row">
+      <span className="np-st warn plan-missing-st"><i />{view.missingText}</span>
+      <span className="plan-price-anchor">
+        <Button variant="ghost" size="sm" className="np-btn-text plan-fill-price" onClick={() => setMissingOpen((old) => !old)}>
+          补价格
+        </Button>
+        {missingOpen && (
+          <MissingPricePopover
+            models={missingModels}
+            onSaved={() => void history.refetch?.()}
+            onClose={closeMissing}
+          />
+        )}
+      </span>
+    </div>
+  )
+
   return (
     <section
-      className={`plan-card np-card ${view.state === 'paused' ? 'plan-paused' : ''} ${loading && !unset ? 'plan-sk' : ''}`}
+      className={`np-card plan-card${view.state === 'paused' ? ' plan-paused' : ''}${pending ? ' plan-sk' : ''}`}
       data-testid="plan-card"
       data-plan-id={planId}
     >
-      <div className="plan-hd" data-testid="plan-card-header">
-        <b>
+      <div className="np-card-hd plan-card-hd" data-testid="plan-card-header">
+        <b className="np-card-title plan-card-title">
           <span className={`plan-app plan-app-${templateId}`}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
-              {icon}
+              <rect x="2.5" y="4" width="11" height="8" rx="1.5" />
+              <path d="M2.5 7h11" />
             </svg>
           </span>
-          {name}
-          {(templateId === 'claude' || templateId === 'codex') && <span className="plan-type">{metadata?.type || '未知'}</span>}
+          <span className="plan-name" title={name}>{name}</span>
         </b>
-        <span className="plan-hd-right">
-          {catalogPlan && onSavePlan && (
-            <span className="plan-channel-anchor">
-              <Button variant="ghost" size="sm" className="plan-channel-button" aria-label={`${name} 的渠道`} onClick={() => setChannels((old) => !old)}>
-                渠道 {catalogPlan.routes.length}
-              </Button>
-              {channels && (
-                <ChannelPopover plan={catalogPlan} currencyLocked={currencyLocked} keyHints={keyHints} onSave={onSavePlan} onRemove={() => { setChannels(false); onRemovePlan?.() }} onClose={closeChannels} />
-              )}
+        <span className="np-card-acts plan-card-acts">
+          {view.tag && (
+            <span className={`np-tag np-tag--${view.tag.tone} plan-tag`} data-testid="plan-card-tag">
+              {view.tag.text}
             </span>
           )}
-          {view.badge && (
-            <span
-              className={`plan-tag np-tag ${view.state === 'expired' ? 'plan-dead np-tag--red' : view.warning ? 'plan-warn np-tag--orange' : 'plan-muted np-tag--gray'}`}
-            >
-              {view.badge}
-            </span>
-          )}
+          {priceButton}
         </span>
       </div>
-      {catalogPlan && (
-        <div className="plan-channels" data-testid="plan-channels" title="这些渠道的用量算进这张卡">
-          {catalogPlan.routes.length ? catalogPlan.routes.map(routeLabel).join('，') : '还没设渠道'}
+
+      {pending ? (
+        <div data-testid="plan-card-number-region">
+          <div className="plan-hero-row">
+            <span className="np-sk np-sk--pulse plan-sk-hero" style={{ width: 120, height: 40 }} />
+          </div>
+          <div className="np-sub plan-sub">
+            <span className="np-sk np-sk--pulse" style={{ width: 220 }} />
+          </div>
         </div>
-      )}
-      <div className="plan-top" data-testid="plan-card-number-region">
-        <div className="plan-xw">
-          <span
-            className={`plan-x ${view.bad && !loading ? 'plan-bad' : ''} ${unset || view.total === null ? 'plan-na' : ''}`}
-          >
-            {loading && !unset ? '00×' : view.multiplier}
-          </span>
-          {view.subtitle && (
-            <span
-              className={`plan-sub ${unset ? 'plan-link' : view.bad && ['active', 'history'].includes(view.state) && !loading ? 'plan-bad' : ''}`}
-            >
-              {view.subtitle}
-            </span>
-          )}
-        </div>
-        <table className="plan-kv" data-testid="plan-values">
-          <tbody>
-            <tr>
-              <td>订阅费</td>
-              <td className="plan-price">
-                <Button
-                  variant="ghost"
-                  className={`plan-price-button ${unset ? 'plan-link' : ''}`}
-                  aria-label={`${name} 订阅设置`}
-                  onClick={() => setSettings((old) => !old)}
-                >
-                  {unset ? '设置' : loading ? currencySymbol(currency) + '00' : money(cycle.price)}
-                </Button>
-                {view.estimated && !loading && <span className="plan-est">推算</span>}
-                {settings &&
-                  (history ? (
-                    <CyclePricePopover
-                      currency={currency}
-                      cycle={cycle}
-                      onSave={(price) => onSaveCyclePrice(cycle.id, price)}
-                      onClose={close}
-                    />
-                  ) : (
-                    <PlanSettingsPopover
-                      currency={currency}
-                      planId={planId}
-                      name={name}
-                      plan={plan}
-                      metadata={metadata}
-                      today={today}
-                      onSave={onSave}
-                      onClose={close}
-                    />
-                  ))}
-              </td>
-            </tr>
-            <tr>
-              <td>等价 API</td>
-              <td>
-                <span>{loading && !unset ? currencySymbol(currency) + '0,000' : money(view.total)}</span>
-              </td>
-            </tr>
-            {!unset && (
-              <tr>
-                <td>周期</td>
-                <td>
-                  {loading ? (
+      ) : (
+        <>
+          <div data-testid="plan-card-number-region">
+            {view.selectedFail ? (
+              <>
+                <span className="np-hero-num plan-hero na">—</span>
+                <div className="np-errline plan-errline">
+                  <span>{view.failLines[0]}</span>
+                  <Button size="sm" onClick={() => void retry()}>重试</Button>
+                </div>
+                {view.failLines.slice(1).map((line) => (
+                  <div className="np-errline plan-errline" key={line}><span>{line}</span></div>
+                ))}
+              </>
+            ) : !view.hasFee ? (
+              <>
+                <div className="np-hero-na plan-hero-na">还没填订阅费</div>
+                <div className="np-hero-hint plan-hero-hint">{view.noFeeHint}</div>
+              </>
+            ) : view.fullMissing ? (
+              <>
+                <span className="np-hero-num plan-hero na">—</span>
+                <div className="np-sub plan-sub plan-missing-sub">算不出这期的比例</div>
+                <div className="np-hero-hint plan-hero-hint">
+                  这期用的 {missingModels.join('、')} 没有 API 价；补上以后显示值回几倍
+                </div>
+                {missingRow}
+              </>
+            ) : (
+              <>
+                <div className="plan-hero-row">
+                  <span className={`np-hero-num plan-hero${selected?.multiplier === null || selected?.multiplier === undefined ? ' na' : ''}${view.expired ? ' plan-dead' : ''}`}>
+                    {`${view.heroPrefix}${view.multiplierText}`}
+                  </span>
+                  {!view.isCurrent && (
                     <>
-                      <span className="plan-period-bar">
-                        <i
-                          style={{
-                            width: '60%',
-                          }}
-                        />
-                      </span>
-                      <span>还剩 00 天</span>
-                    </>
-                  ) : (
-                    <>
-                      <CycleNav cycles={plan.cycles} cycle={cycle} onNavigate={onNavigate} />
-                      {(!['expired', 'paused'].includes(view.state) || error) && (
-                        <span className="plan-range">
-                          {monthDay(cycle.start)} – {monthDay(cycle.end)}
-                        </span>
-                      )}
-                      <span className="plan-period-bar">
-                        <i
-                          className={progressClass}
-                          style={{
-                            width: `${view.progress * 100}%`,
-                          }}
-                        />
-                      </span>
-                      <span className={`plan-left ${progressClass}`}>{view.remaining}</span>
+                      <span className="plan-when">{view.rangeText}</span>
+                      <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
+                        回到本期
+                      </Button>
                     </>
                   )}
-                </td>
-              </tr>
+                </div>
+                <div className="np-sub plan-sub">
+                  {view.expired ? (
+                    <span className="plan-lifecycle-sub">这期续了吗？</span>
+                  ) : view.paused ? (
+                    <span className="plan-lifecycle-sub">已停 · 最后一期结果</span>
+                  ) : (
+                    <>
+                      {view.breaker && (
+                        <span className={view.breaker.tone === 'green' ? 'plan-ok' : 'plan-warn'}>{view.breaker.text}</span>
+                      )}
+                      {view.breaker && ' · '}
+                      <span className="plan-fee-text">{view.feeText}</span>
+                    </>
+                  )}
+                </div>
+                {view.partialMissing && missingRow}
+              </>
             )}
-          </tbody>
-        </table>
-      </div>
-      {view.state === 'expired' && (
-        <>
-          <div className="plan-actions">
-            <Button
-              variant="primary"
-              size="sm"
-              className="plan-action"
-              disabled={acting}
-              onClick={() => onAction('renew')}
+          </div>
+
+          {!view.selectedFail && !view.fullMissing && view.list.length > 1 && (
+            <div
+              className="plan-pstrip"
+              data-testid="plan-past-bars"
+              style={{ gridTemplateColumns: `repeat(${view.list.length}, minmax(0, 1fr))` }}
             >
-              续了一期
-            </Button>
-            <Button size="sm" className="plan-action" disabled={acting} onClick={() => onAction('stop')}>
-              不续了
-            </Button>
-          </div>
-          <div className="plan-note">
-            没勾自动续费，到期后停下来确认一次。续了一期：新周期从 {monthDay(cycle.end)} 起算，不从今天。
-          </div>
+              {view.list.map((cycle, index) => {
+                const numeric = typeof cycle.multiplier === 'number' && Number.isFinite(cycle.multiplier) ? cycle.multiplier : 0
+                const max = Math.max(...view.list.map((c) => (typeof c.multiplier === 'number' && Number.isFinite(c.multiplier) ? c.multiplier : 0)), 0) || 1
+                const height = Math.max(4, Math.round((numeric / max) * 32))
+                const on = index === view.selectedIndex
+                const under = typeof cycle.multiplier === 'number' && Number.isFinite(cycle.multiplier) && cycle.multiplier < 1
+                const label = cycleMonthLabel(cycle, index === view.list.length - 1)
+                return (
+                  <button
+                    type="button"
+                    key={cycle.id || `${cycle.start}:${cycle.end}:${index}`}
+                    className={`plan-pbar${on ? ' on' : ''}${under ? ' under' : ''}`}
+                    data-testid="plan-past-bar"
+                    data-cycle-id={cycle.id}
+                    aria-pressed={on}
+                    aria-label={`${label} ${formatRange(cycle.start, cycle.end)} ${formatMultiplier(cycle.multiplier)}`}
+                    title={formatRange(cycle.start, cycle.end)}
+                    onClick={() => setSelectedIndex(index)}
+                  >
+                    <span className="plan-pv">{formatMultiplier(cycle.multiplier)}</span>
+                    <span className="plan-pb"><i style={{ height }} /></span>
+                    <span className="plan-pl">{label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {view.expired && !view.selectedFail && !view.fullMissing && (
+            <>
+              <div className="plan-actions">
+                <Button variant="primary" size="sm" disabled={acting} onClick={() => onAction?.('renew')}>续了一期</Button>
+                <Button size="sm" disabled={acting} onClick={() => onAction?.('stop')}>不续了</Button>
+              </div>
+              <div className="plan-note">
+                没勾自动续费，到期后停下来确认一次。续了一期：新周期从 {monthDay(view.current?.end)} 起算，不从今天。
+              </div>
+            </>
+          )}
+          {view.paused && !view.selectedFail && !view.fullMissing && (
+            <div className="plan-actions">
+              <Button size="sm" disabled={acting} onClick={() => onAction?.('restart')}>重新开始，从今天起算</Button>
+            </div>
+          )}
         </>
       )}
-      {view.state === 'paused' && (
-        <div className="plan-actions">
-          <Button size="sm" className="plan-action" disabled={acting} onClick={() => onAction('restart')}>
-            重新开始，从今天起算
-          </Button>
-        </div>
-      )}
-      {!unset &&
-        (loading ? (
-          <div className="plan-models" data-testid="plan-model-list">
-            {[0.7, 0.4, 0.1].map((f, i) => (
-              <div className="plan-mrow np-meter" key={i}>
-                <span className="plan-nm">模型名</span>
-                <span className="plan-model-bar np-meter-bar">
-                  <i
-                    style={{
-                      width: `${f * 100}%`,
-                    }}
-                  />
-                </span>
-                <span className="plan-v">{currencySymbol(currency)}000</span>
-              </div>
-            ))}
-          </div>
-        ) : rows.length ? (
-          <div className="plan-models" data-testid="plan-model-list">
-            {rows.map((row, i) => (
-              <div
-                className={`plan-mrow np-meter plan-model-${row.other ? 'other' : i}`}
-                data-testid="plan-model-row"
-                key={row.name}
-              >
-                <span className="plan-nm" title={row.name}>
-                  {row.name}
-                  {row.own && <span className="plan-own">自填</span>}
-                </span>
-                <span className="plan-model-bar np-meter-bar">
-                  <i
-                    style={{
-                      width: `${row.fraction * 100}%`,
-                    }}
-                  />
-                </span>
-                <span className="plan-v" data-testid={i === rows.length - 1 ? 'plan-model-list-last-row' : undefined}>
-                  {!row.other && row.key && (row.cost === null || row.own) ? (
-                    <>
-                      <Button
-                        variant="ghost"
-                        className={`plan-price-button ${row.cost === null ? 'plan-link' : ''}`}
-                        aria-label={`${row.name} 价格`}
-                        onClick={() => setPricing((old) => (old === row.key ? null : row.key))}
-                      >
-                        {money(row.cost)}
-                      </Button>
-                      {pricing === row.key && (
-                        <ModelPricePopover
-                          model={row}
-                          onRefresh={onRefreshPrice}
-                          onSaveLocal={onSaveLocalPrice}
-                          onClearLocal={onClearLocalPrice}
-                          onClose={closePricing}
-                        />
-                      )}
-                    </>
-                  ) : (
-                    money(row.cost)
-                  )}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : view.total === 0 ? (
-          <div className="plan-empty">
-            {usage?.missingSource ? `没有找到 ${name} 的本地记录` : '本周期还没有用量'}
-            {catalogPlan && !catalogPlan.routes.length ? ' · 还没设渠道' : ''}
-          </div>
-        ) : null)}
+      {loading && !pending && <span hidden data-testid="plan-card-legacy-loading" />}
+      {error && !pending && null}
     </section>
   )
 }
