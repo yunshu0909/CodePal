@@ -1,9 +1,10 @@
 /** Anchored missing-model price editor for the usage monitor page. @module pages/usage/components/PriceFillPopover */
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import { toast } from '../../../components/Toast'
 import usePopoverDismiss from '../../../hooks/usePopoverDismiss'
 import { setPricingOverride } from '../../../store/costCalculator'
+import { clampPricePopover, PRICE_POPOVER_WIDTH } from '../usageView'
 
 const FIELDS = [
   ['input', '输入'],
@@ -20,8 +21,41 @@ export default function PriceFillPopover({ models, onClose, onSaved }) {
   const [invalid, setInvalid] = useState([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [placement, setPlacement] = useState({
+    left: 0,
+    width: PRICE_POPOVER_WIDTH,
+    arrowLeft: PRICE_POPOVER_WIDTH - 27,
+  })
   const root = useRef(null)
   const dismissed = usePopoverDismiss(root, onClose)
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const element = root.current
+      if (!element) return
+      const host = element.parentElement
+      const card = element.closest('.uc-card')
+      if (!host || !card) return
+      const hostRect = host.getBoundingClientRect()
+      const cardRect = card.getBoundingClientRect()
+      if (!(cardRect.width > 0) || !(hostRect.width > 0)) return
+      const position = clampPricePopover({
+        cardLeft: cardRect.left,
+        cardRight: cardRect.right,
+        buttonLeft: hostRect.left,
+        buttonRight: hostRect.right,
+        width: PRICE_POPOVER_WIDTH,
+      })
+      setPlacement({
+        left: position.left - hostRect.left,
+        width: position.width,
+        arrowLeft: position.arrowLeft,
+      })
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
 
   const close = () => {
     dismissed.current = true
@@ -83,6 +117,11 @@ export default function PriceFillPopover({ models, onClose, onSaved }) {
       role="dialog"
       aria-label="补价格"
       data-testid="price-fill-popover"
+      style={{
+        left: `${placement.left}px`,
+        width: `${placement.width}px`,
+        '--uc-arrow-left': `${placement.arrowLeft}px`,
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
           event.preventDefault()

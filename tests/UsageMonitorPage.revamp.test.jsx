@@ -3,6 +3,7 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import UsageMonitorPage from '../src/pages/UsageMonitorPage'
+import { clampPricePopover } from '../src/pages/usage/usageView'
 import { setPricingOverride } from '../src/store/costCalculator'
 import { resetToastForTests } from '../src/components/Toast'
 import pricing from '../src/config/pricing.json'
@@ -136,14 +137,14 @@ describe('用量监测页改版', () => {
       100e6,
       {
         'claude-opus-5-5': tokens(60e6),
-        'gpt-6.3-astra': tokens(25e6),
-        'gpt-6.2-sol': tokens(15e6),
+        'demo-noprice-one': tokens(25e6),
+        'demo-noprice-two': tokens(15e6),
       },
       {
         claude: { total: 60e6, models: { 'claude-opus-5-5': tokens(60e6) } },
         codex: {
           total: 40e6,
-          models: { 'gpt-6.3-astra': tokens(25e6), 'gpt-6.2-sol': tokens(15e6) },
+          models: { 'demo-noprice-one': tokens(25e6), 'demo-noprice-two': tokens(15e6) },
         },
       }
     )
@@ -153,14 +154,14 @@ describe('用量监测页改版', () => {
       ...pricing,
       models: {
         ...pricing.models,
-        'gpt-6-3-astra': { displayName: 'GPT-6.3 Astra', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
-        'gpt-6-2-sol': { displayName: 'GPT-6.2 Sol', input: 0.5, output: 1, cacheRead: 0.05, cacheWrite: 0.5 },
+        'demo-noprice-one': { displayName: 'Demo NoPrice One', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
+        'demo-noprice-two': { displayName: 'Demo NoPrice Two', input: 0.5, output: 1, cacheRead: 0.05, cacheWrite: 0.5 },
       },
     }
     api.getPricingRegistry = vi.fn(async () => ({ success: true, registry }))
     render(<UsageMonitorPage isActive />)
     const warn = await screen.findByTestId('today-missing')
-    expect(warn).toHaveTextContent('gpt-6.3-astra、gpt-6.2-sol 没有 API 价，折合里没算')
+    expect(warn).toHaveTextContent('demo-noprice-one、demo-noprice-two 没有 API 价，折合里没算')
     expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $240')
 
     fireEvent.click(screen.getByRole('button', { name: '补价格' }))
@@ -168,8 +169,8 @@ describe('用量监测页改版', () => {
     expect(screen.getByText('补模型价格（每 100 万 Token，美元）')).toBeInTheDocument()
     expect(screen.getByText('填官方价；以后价格表更新了会自动换成官方的')).toBeInTheDocument()
     const values = {
-      'gpt-6.3-astra': { '输入': '1', '输出': '2', '缓存读': '0.1', '缓存写': '1.25' },
-      'gpt-6.2-sol': { '输入': '0.5', '输出': '1', '缓存读': '0.05', '缓存写': '0.5' },
+      'demo-noprice-one': { '输入': '1', '输出': '2', '缓存读': '0.1', '缓存写': '1.25' },
+      'demo-noprice-two': { '输入': '0.5', '输出': '1', '缓存读': '0.05', '缓存写': '0.5' },
     }
     for (const [model, fields] of Object.entries(values)) {
       for (const [label, value] of Object.entries(fields)) {
@@ -179,10 +180,10 @@ describe('用量监测页改版', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(api.setPlanLocalPrice).toHaveBeenCalledTimes(2))
     expect(api.setPlanLocalPrice).toHaveBeenNthCalledWith(1, {
-      model: 'gpt-6.3-astra', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25,
+      model: 'demo-noprice-one', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25,
     })
     expect(api.setPlanLocalPrice).toHaveBeenNthCalledWith(2, {
-      model: 'gpt-6.2-sol', input: 0.5, output: 1, cacheRead: 0.05, cacheWrite: 0.5,
+      model: 'demo-noprice-two', input: 0.5, output: 1, cacheRead: 0.05, cacheWrite: 0.5,
     })
     await waitFor(() => expect(api.getPricingRegistry).toHaveBeenCalledTimes(1))
     await screen.findByText('价格已保存')
@@ -195,10 +196,10 @@ describe('用量监测页改版', () => {
     const data = basicData()
     data.days['2026-12-20'] = dayOf(
       100e6,
-      { 'claude-opus-5-5': tokens(90e6), 'gpt-6.3-astra': tokens(10e6) },
+      { 'claude-opus-5-5': tokens(90e6), 'demo-noprice-model': tokens(10e6) },
       {
         claude: { total: 90e6, models: { 'claude-opus-5-5': tokens(90e6) } },
-        codex: { total: 10e6, models: { 'gpt-6.3-astra': tokens(10e6) } },
+        codex: { total: 10e6, models: { 'demo-noprice-model': tokens(10e6) } },
       }
     )
     const api = install(data)
@@ -206,11 +207,11 @@ describe('用量监测页改版', () => {
     render(<UsageMonitorPage isActive />)
     await screen.findByTestId('today-missing')
     fireEvent.click(screen.getByRole('button', { name: '补价格' }))
-    const input = screen.getByLabelText('gpt-6.3-astra 输入价')
+    const input = screen.getByLabelText('demo-noprice-model 输入价')
     fireEvent.change(input, { target: { value: '1' } })
-    fireEvent.change(screen.getByLabelText('gpt-6.3-astra 输出价'), { target: { value: '2' } })
-    fireEvent.change(screen.getByLabelText('gpt-6.3-astra 缓存读价'), { target: { value: '0' } })
-    fireEvent.change(screen.getByLabelText('gpt-6.3-astra 缓存写价'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('demo-noprice-model 输出价'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('demo-noprice-model 缓存读价'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('demo-noprice-model 缓存写价'), { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('保存失败，请重试')
@@ -397,5 +398,226 @@ describe('用量监测页改版', () => {
     expect(missingRow.querySelector('.uc-mrow-cost')).toHaveTextContent('没价格')
     const otherRow = modelRows.find((row) => row.querySelector('.uc-mrow-name').textContent.startsWith('其他'))
     expect(otherRow.querySelector('.uc-mrow-name')).toHaveTextContent('其他 1 个')
+  })
+
+  it('定位：补价格弹层按触发按钮夹在卡片内，小箭头跟随按钮中心', () => {
+    const left = clampPricePopover({ cardLeft: 200, cardRight: 700, buttonLeft: 220, buttonRight: 270, width: 300 })
+    expect(left.left).toBe(200)
+    expect(left.width).toBe(300)
+    expect(left.arrowLeft).toBeCloseTo(45)
+    expect(left.left).toBeGreaterThanOrEqual(200)
+    expect(left.left + left.width).toBeLessThanOrEqual(700)
+
+    const right = clampPricePopover({ cardLeft: 200, cardRight: 700, buttonLeft: 660, buttonRight: 700, width: 300 })
+    expect(right.left).toBe(400)
+    expect(right.left + right.width).toBeLessThanOrEqual(700)
+    expect(right.arrowLeft).toBeCloseTo(280)
+
+    const centered = clampPricePopover({ cardLeft: 100, cardRight: 700, buttonLeft: 400, buttonRight: 450, width: 300 })
+    expect(centered.left).toBe(156)
+    expect(centered.arrowLeft).toBeCloseTo(269)
+    expect(centered.left + centered.arrowLeft).toBeCloseTo(425)
+  })
+
+  it('U-01 返工：月初 1 号取上月数据算昨天和近 7 天日均', async () => {
+    vi.setSystemTime(new Date('2026-12-01T06:00:00.000Z'))
+    const dec = {
+      month: '2026-12',
+      today: '2026-12-01',
+      earliestDate: '2026-11-24',
+      generatedAt: '2026-12-01T06:00:00.000Z',
+      days: { '2026-12-01': claudeDay(50e6) },
+      total: 50e6,
+      complete: true,
+      failedDays: 0,
+    }
+    const novDays = {}
+    for (let day = 24; day <= 30; day += 1) novDays[`2026-11-${day}`] = claudeDay(100e6)
+    const nov = {
+      month: '2026-11',
+      today: '2026-12-01',
+      earliestDate: '2026-11-24',
+      generatedAt: '2026-11-30T16:00:00.000Z',
+      days: novDays,
+      total: 700e6,
+      complete: true,
+      failedDays: 0,
+    }
+    const api = install(dec)
+    api.aggregateUsageCalendar = vi.fn(async ({ month }) => ({ success: true, data: month === '2026-11' ? nov : dec }))
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('50M'))
+    await waitFor(() => expect(screen.getByTestId('today-sub')).toHaveTextContent('昨天 100M · 近 7 天日均 100M'))
+    expect(api.aggregateUsageCalendar.mock.calls.some(([params]) => params.month === '2026-11')).toBe(true)
+  })
+
+  it('U-01 返工：点选 1 号时取上月数据，前一天照常显示', async () => {
+    vi.setSystemTime(new Date('2026-12-12T06:00:00.000Z'))
+    const dec = {
+      month: '2026-12',
+      today: '2026-12-12',
+      earliestDate: '2026-11-24',
+      generatedAt: '2026-12-12T06:00:00.000Z',
+      days: { '2026-12-01': claudeDay(50e6), '2026-12-12': claudeDay(10e6) },
+      total: 60e6,
+      complete: true,
+      failedDays: 0,
+    }
+    const novDays = {}
+    for (let day = 24; day <= 30; day += 1) novDays[`2026-11-${day}`] = claudeDay(100e6)
+    const nov = {
+      month: '2026-11',
+      today: '2026-12-12',
+      earliestDate: '2026-11-24',
+      generatedAt: '2026-11-30T16:00:00.000Z',
+      days: novDays,
+      total: 700e6,
+      complete: true,
+      failedDays: 0,
+    }
+    const api = install(dec)
+    api.aggregateUsageCalendar = vi.fn(async ({ month }) => ({ success: true, data: month === '2026-11' ? nov : dec }))
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('10M'))
+    fireEvent.click(screen.getByRole('button', { name: /^2026-12-01 / }))
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('50M'))
+    await waitFor(() => expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $200 · 前一天 100M'))
+    expect(api.aggregateUsageCalendar.mock.calls.some(([params]) => params.month === '2026-11')).toBe(true)
+  })
+
+  it('U-05 返工：昨天整天读失败写「昨天 —」，近 7 天不计入失败天', async () => {
+    const data = basicData()
+    data.days['2026-12-19'] = {
+      status: 'failed',
+      total: 0,
+      models: {},
+      sources: {},
+      failedSources: [{ id: 'codex', code: 'EACCES', path: '~/.codex/sessions' }],
+    }
+    install(data)
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('522M'))
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('昨天 —')
+    expect(screen.getByTestId('today-sub')).not.toHaveTextContent('昨天 0')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('近 7 天日均 35M')
+  })
+
+  it('U-05 返工：当前看的那天整天读失败主角 —，不写今天还没有用量，卡底原因和重试', async () => {
+    const data = basicData()
+    data.days['2026-12-20'] = {
+      status: 'failed',
+      total: 0,
+      models: {},
+      sources: {},
+      failedSources: [{ id: 'codex', code: 'EACCES', path: '~/.codex/sessions' }],
+    }
+    const api = install(data)
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('—'))
+    expect(screen.getByTestId('today-sub')).not.toHaveTextContent('今天还没有用量')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('不含读不出的 Codex')
+    expect(screen.getByTestId('day-failed')).toHaveTextContent('Codex 的记录读不出：没有权限读 ~/.codex/sessions')
+    const rows = Array.from(screen.getByTestId('today-rows').querySelectorAll('.uc-today-row'))
+    expect(rows.map((row) => row.querySelector('.uc-mrow-name').textContent)).toEqual(['Codex'])
+    expect(rows[0].querySelector('.uc-mrow-val')).toHaveTextContent('—')
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(api.aggregateUsageCalendar).toHaveBeenCalledTimes(2))
+    expect(api.aggregateUsageCalendar.mock.calls.at(-1)[0]).toMatchObject({ month: '2026-12', retryDate: '2026-12-20' })
+  })
+
+  it('U-06 返工：切到没有记录的历史月，第一张卡显示该月没有用量并可回到今天', async () => {
+    const data = basicData()
+    data.earliestDate = '2026-10-01'
+    const novEmpty = {
+      month: '2026-11',
+      today: '2026-12-20',
+      earliestDate: '2026-10-01',
+      generatedAt: '2026-12-20T06:48:00.000Z',
+      days: {},
+      total: 0,
+      complete: true,
+      failedDays: 0,
+    }
+    const api = install(data)
+    api.aggregateUsageCalendar = vi.fn(async ({ month }) => ({ success: true, data: month === '2026-11' ? novEmpty : data }))
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('522M'))
+    fireEvent.click(screen.getByRole('button', { name: '上个月' }))
+    const empty = await screen.findByTestId('today-month-empty')
+    expect(empty).toHaveTextContent('11月没有用量')
+    expect(empty).toHaveTextContent('11月')
+    expect(screen.queryByTestId('today-card')).not.toBeInTheDocument()
+    expect(screen.queryByText('522M')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '回到今天' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '回到今天' }))
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('522M'))
+    expect(screen.getByTestId('today-card')).toHaveTextContent('今天')
+  })
+
+  it('U-04 返工：全部模型缺价时当天/当月/某工具折合写 —，不写 $0', async () => {
+    const model = tokens(50e6)
+    const data = {
+      month: '2026-12',
+      today: '2026-12-20',
+      earliestDate: '2026-12-20',
+      generatedAt: '2026-12-20T06:48:00.000Z',
+      days: {
+        '2026-12-20': dayOf(
+          50e6,
+          { 'demo-noprice-model': model },
+          { codex: { total: 50e6, models: { 'demo-noprice-model': model } } }
+        ),
+      },
+      total: 50e6,
+      complete: true,
+      failedDays: 0,
+    }
+    install(data)
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('50M'))
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 —')
+    expect(screen.getByTestId('today-sub')).not.toHaveTextContent('$0')
+    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 50M · 折合约 —')
+    expect(screen.getByTestId('month-total')).not.toHaveTextContent('$0')
+    const toolRows = Array.from(screen.getByTestId('month-mix').querySelectorAll('.uc-mrow--mix'))
+    const codexRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Codex')
+    expect(codexRow.querySelector('.uc-mrow-cost')).toHaveTextContent('—')
+    expect(codexRow.querySelector('.uc-mrow-cost')).not.toHaveTextContent('$0')
+  })
+
+  it('U-04 返工：部分缺价照旧写已知部分', async () => {
+    const known = tokens(60e6)
+    const gpt = tokens(10e6)
+    const missing = tokens(30e6)
+    const data = {
+      month: '2026-12',
+      today: '2026-12-20',
+      earliestDate: '2026-12-20',
+      generatedAt: '2026-12-20T06:48:00.000Z',
+      days: {
+        '2026-12-20': dayOf(
+          100e6,
+          { 'claude-opus-5-5': known, 'gpt-6-astra': gpt, 'demo-noprice-model': missing },
+          {
+            claude: { total: 60e6, models: { 'claude-opus-5-5': known } },
+            codex: { total: 40e6, models: { 'gpt-6-astra': gpt, 'demo-noprice-model': missing } },
+          }
+        ),
+      },
+      total: 100e6,
+      complete: true,
+      failedDays: 0,
+    }
+    install(data)
+    render(<UsageMonitorPage isActive />)
+    await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('100M'))
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $340')
+    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 100M · 折合约 $340')
+    expect(screen.getByTestId('month-total')).not.toHaveTextContent('$0')
+    const toolRows = Array.from(screen.getByTestId('month-mix').querySelectorAll('.uc-mrow--mix'))
+    const claudeRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Claude Code')
+    const codexRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Codex')
+    expect(claudeRow.querySelector('.uc-mrow-cost')).toHaveTextContent('约 $240')
+    expect(codexRow.querySelector('.uc-mrow-cost')).toHaveTextContent('约 $100')
   })
 })

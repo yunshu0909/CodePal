@@ -26,14 +26,36 @@ function EmptyState() {
   )
 }
 
+/** @param {{month:string,onToday:Function}} props @returns {JSX.Element} */
+function MonthEmptyCard({ month, onToday }) {
+  const monthNumber = Number(month.slice(5))
+  return (
+    <section className="uc-card np-card uc-today uc-month-empty" data-testid="today-month-empty" aria-label={`${monthNumber}月没有用量`}>
+      <div className="uc-card-hd">
+        <b className="uc-card-title">{monthNumber}月</b>
+        <Button variant="ghost" size="sm" className="np-btn-text uc-text-btn" onClick={onToday}>
+          回到今天
+        </Button>
+      </div>
+      <div className="uc-month-empty-body">
+        <div className="uc-month-empty-text">{monthNumber}月没有用量</div>
+      </div>
+    </section>
+  )
+}
+
 /** @param {{isActive?:boolean}} props @returns {JSX.Element} */
 export default function UsageMonitorPage({ isActive = true }) {
   const calendar = useUsageCalendarData(isActive)
   const [, setPricingRevision] = useState(0)
-  const { data, loading, error, month, today, selected, setMonth, setSelected, retry } = calendar
+  const { data, loading, error, month, today, selected, setMonth, setSelected, retry, days: lookupDays } = calendar
   const days = data?.days || {}
   const summary = summarizeMonth(days)
-  const activeDate = selected || today
+  const isCurrentMonth = month === today.slice(0, 7)
+  const selectedInMonth = selected && selected.slice(0, 7) === month ? selected : null
+  const activeDate = selectedInMonth || (isCurrentMonth ? today : null)
+  const cardDate = activeDate || (isCurrentMonth ? today : `${month}-01`)
+  const showMonthEmpty = !loading && !error && !isCurrentMonth && !activeDate
   const showEmpty =
     !loading && !error && !data?.earliestDate && !Object.values(days).some((day) => day?.status === 'ready')
 
@@ -59,18 +81,22 @@ export default function UsageMonitorPage({ isActive = true }) {
           <EmptyState />
         ) : (
           <div className="uc-cards">
-            <TodayCard
-              dateKey={activeDate}
-              today={today}
-              day={days[activeDate]}
-              days={days}
-              data={data}
-              loading={loading}
-              minRows={summary.maxRows}
-              onToday={goToday}
-              onRetry={() => retry(activeDate)}
-              onPricingSaved={() => setPricingRevision((value) => value + 1)}
-            />
+            {showMonthEmpty ? (
+              <MonthEmptyCard month={month} onToday={goToday} />
+            ) : (
+              <TodayCard
+                dateKey={cardDate}
+                today={today}
+                day={(lookupDays || days)[cardDate]}
+                days={lookupDays || days}
+                data={data}
+                loading={loading}
+                minRows={summary.maxRows}
+                onToday={goToday}
+                onRetry={() => retry(activeDate || cardDate)}
+                onPricingSaved={() => setPricingRevision((value) => value + 1)}
+              />
+            )}
             <DailyBars
               month={month}
               today={today}

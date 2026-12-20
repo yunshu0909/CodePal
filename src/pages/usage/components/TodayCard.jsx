@@ -31,7 +31,8 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, mi
     ? `${dateText} ${weekdayLabel(dateKey)} · 截至 ${beijingTime(data?.generatedAt || day?.generatedAt)}`
     : weekdayLabel(dateKey)
   const total = Number(day?.total) || 0
-  const cost = total > 0 ? dayCost(day, dateKey) ?? 0 : null
+  const failedDay = day?.status === 'failed'
+  const dayCostValue = total > 0 ? dayCost(day, dateKey) : null
   const missing = dayMissingModels(day, dateKey)
   const failedSources = Array.isArray(day?.failedSources) ? day.failedSources : []
   const failedIds = new Set(failedSources.map((source) => source.id))
@@ -41,7 +42,7 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, mi
 
   const previousKey = shiftDayKey(dateKey, -1)
   const previousDay = (days || {})[previousKey]
-  const yesterdayTotal = Number(previousDay?.total) || 0
+  const dayToken = (entry) => (entry?.status === 'failed' ? '—' : formatToken(Number(entry?.total) || 0))
   const recent = Array.from({ length: 7 }, (_, index) => (days || {})[shiftDayKey(dateKey, index - 7)])
     .filter((entry) => entry?.status === 'ready' && (Number(entry.total) || 0) > 0)
   const average7 = recent.length
@@ -49,13 +50,18 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, mi
     : 0
 
   const parts = []
-  if (total > 0) parts.push(`折合约 ${formatUsd(cost)}`)
-  else parts.push(isToday ? '今天还没有用量' : '这天没有用量')
+  if (failedDay) {
+    // 整天读失败时主角写「—」，不把 0 当成没有用量
+  } else if (total > 0) {
+    parts.push(`折合约 ${dayCostValue === null ? '—' : formatUsd(dayCostValue)}`)
+  } else {
+    parts.push(isToday ? '今天还没有用量' : '这天没有用量')
+  }
   if (isToday) {
-    parts.push(`昨天 ${formatToken(yesterdayTotal)}`)
+    parts.push(`昨天 ${dayToken(previousDay)}`)
     parts.push(`近 7 天日均 ${formatToken(average7)}`)
   } else if (previousDay) {
-    parts.push(`前一天 ${formatToken(yesterdayTotal)}`)
+    parts.push(`前一天 ${dayToken(previousDay)}`)
   }
   if (failedSources.length) parts.push(`不含读不出的 ${failedSources.map((source) => sourceName(source.id)).join('、')}`)
 
@@ -91,7 +97,9 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, mi
       ) : (
         <>
           <div className="uc-today-main">
-            <div className="np-hero-num uc-hero" data-testid="today-total">{formatToken(total)}</div>
+            <div className={`np-hero-num uc-hero${failedDay ? ' na' : ''}`} data-testid="today-total">
+              {failedDay ? '—' : formatToken(total)}
+            </div>
             <div className="np-sub uc-sub" data-testid="today-sub">{parts.join(' · ')}</div>
             {missing.length > 0 && (
               <div className="uc-warn-row" data-testid="today-missing">

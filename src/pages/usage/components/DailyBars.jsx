@@ -102,7 +102,7 @@ export default function DailyBars({ month, today, days, data, loading, selected,
           <span className="uc-sk uc-total-sk np-sk np-sk--pulse" data-testid="month-total-skeleton" aria-hidden="true" />
         ) : (
           <span className="uc-total" data-testid="month-total">
-            本月 <b>{formatToken(summary.total)}</b> · 折合约 <b>{formatUsd(summary.cost)}</b>
+            本月 <b>{formatToken(summary.total)}</b> · 折合约 <b>{summary.total > 0 && !summary.hasCost ? '—' : formatUsd(summary.cost)}</b>
           </span>
         )}
       </div>

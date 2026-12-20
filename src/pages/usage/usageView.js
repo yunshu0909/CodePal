@@ -31,6 +31,27 @@ export const SUPPORTED_TOOLS = [
 
 const MODEL_COLORS = ['var(--m0)', 'var(--m1)', 'var(--m2)', 'var(--m3)', 'var(--m4)', 'var(--m5)']
 
+/** Width of the missing-price popover in px, matching the stylesheet. */
+export const PRICE_POPOVER_WIDTH = 300
+
+/**
+ * Clamp the anchored price popover inside the card and center its arrow on the trigger button.
+ * @param {{cardLeft:number,cardRight:number,buttonLeft:number,buttonRight:number,width?:number,margin?:number,arrowPadding?:number}} layout
+ * @returns {{left:number,width:number,arrowLeft:number}} viewport-space left, width and arrow center from popover left
+ */
+export function clampPricePopover({ cardLeft, cardRight, buttonLeft, buttonRight, width = PRICE_POPOVER_WIDTH, margin = 0, arrowPadding = 12 }) {
+  const available = Math.max(0, cardRight - cardLeft - margin * 2)
+  const popWidth = Math.min(width, available)
+  const minLeft = cardLeft + margin
+  const maxLeft = cardRight - popWidth - margin
+  const preferred = buttonRight + 6 - popWidth
+  const left = maxLeft >= minLeft ? Math.min(Math.max(preferred, minLeft), maxLeft) : minLeft
+  const buttonCenter = (buttonLeft + buttonRight) / 2
+  const pad = Math.min(arrowPadding, popWidth / 2)
+  const arrowLeft = Math.min(Math.max(buttonCenter - left, pad), Math.max(pad, popWidth - pad))
+  return { left, width: popWidth, arrowLeft }
+}
+
 /** @param {string} id @returns {string} */
 export function sourceName(id) {
   return SOURCE_META[id]?.name || String(id)
@@ -172,6 +193,7 @@ export function summarizeMonth(days) {
   const usedSources = new Set()
   let total = 0
   let cost = 0
+  let hasCost = false
   let maxRows = 1
 
   for (const [date, day] of Object.entries(days || {})) {
@@ -220,7 +242,10 @@ export function summarizeMonth(days) {
     }
 
     const dayResult = calculateCosts(modelEntries(day.models), date)
-    if (dayResult.totalCost !== null) cost += dayResult.totalCost
+    if (dayResult.totalCost !== null) {
+      cost += dayResult.totalCost
+      hasCost = true
+    }
 
     for (const [key, model] of Object.entries(day.models || {})) {
       const tokens = Number(model?.total) || 0
@@ -243,7 +268,7 @@ export function summarizeMonth(days) {
 
   const sourceRows = [...sourceMap.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
   const modelRows = [...modelMap.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
-  return { total, cost, maxRows, usedSources, sourceRows, modelRows }
+  return { total, cost, hasCost, maxRows, usedSources, sourceRows, modelRows }
 }
 
 /** @param {Set<string>} usedSources @returns {Array<string>} */
@@ -260,7 +285,9 @@ export function toolMixRows(summary) {
     total: row.total,
     missing: row.missing,
     styleColor: row.color,
-    costText: row.missing ? '缺价' : row.hasCost ? `约 ${formatUsd(row.cost)}` : '—',
+    costText: row.hasCost
+      ? `约 ${formatUsd(row.cost)}${row.missing ? ' · 缺价' : ''}`
+      : '—',
   }))
 }
 
