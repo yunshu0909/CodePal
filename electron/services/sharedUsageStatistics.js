@@ -971,30 +971,6 @@ scans = 0,
     }
   }
   /**
-   * 一段日期在已发布快照里的条目版本（只读内存，不读盘、不写 days）。
-   * 订阅往期缓存用它判断这段已结束周期的数据有没有变；缺任何一天就返回 null（调用方不走缓存）。
-   * @param {string} start 含 @param {string} end 不含
-   * @returns {string|null} 各天 key@revision@cutoff 拼接
-   */
-  function getPublishedRangeVersion(start, end) {
-    const snap = published
-    if (!snap.cutoff || !validDay(start) || !validDay(end) || end <= start) return null
-    let keys
-    try {
-      keys = dates(start, end, new Date(snap.cutoff))
-    } catch {
-      return null
-    }
-    if (!keys.length) return null
-    const parts = []
-    for (const key of keys) {
-      const entry = snap.days.get(key)
-      if (!entry) return null
-      parts.push(`${key}@${entry.revision ?? 0}@${entry.cutoff ?? ''}`)
-    }
-    return parts.join('|')
-  }
-  /**
    * 一段日期里所有来源的明细（套餐归属用）。每条带 source；同时报出哪些来源失败、哪些天只有旧总数。
    * @param {string} start 含 @param {string} end 不含
    * @returns {Promise<object>}
@@ -1134,10 +1110,23 @@ scans = 0,
       }
     }
     // 只读缓存文件，不扫日志；读到的合格日缓存放进 days，随任务结束发布成快照
-    // 小批量并行读盘，避免上百天缓存逐个 readFile 排队拖慢启动快照发布
+    // 小批量并行只读 readCachedDay；整批（含失败）落定后才写 days，避免失败提前退出后迟到读覆盖新结果
     const keyList = [...keys]
     for (let index = 0; index < keyList.length; index += 16) {
-      await Promise.all(keyList.slice(index, index + 16).map((key) => loadDay(key)))
+      const batchKeys = keyList.slice(index, index + 16)
+      const settled = await Promise.allSettled(batchKeys.map((key) => readCachedDay(key)))
+      let failure = null
+      const loaded = []
+      for (let i = 0; i < settled.length; i++) {
+        const result = settled[i]
+        if (result.status === 'fulfilled') {
+          if (result.value) loaded.push([batchKeys[i], result.value])
+        } else if (!failure) {
+          failure = result.reason
+        }
+      }
+      if (failure) throw failure
+      for (const [key, entry] of loaded) if (!days.has(key)) days.set(key, entry)
     }
   }
   async function bootstrap(cycles = []) {
@@ -1146,7 +1135,12 @@ scans = 0,
     const tailCycles = Array.isArray(cycles) ? cycles : (Array.isArray(cycles?.cycles) ? cycles.cycles : [])
     await discover()
     // 先排轻量预热任务并发布快照，让启动时的慢 tick 期间页面能先读上次存下的数
-    await enqueue(() => preheat(preheatCycles))
+    // 预热失败只放弃本次预热快照，不挡后续 tick / 本月补填 / 每卡最后一期补填照常跑
+    try {
+      await enqueue(() => preheat(preheatCycles))
+    } catch (error) {
+      console.warn(`[usage-statistics] preheat failed (${failureReason(error)}); continuing startup without warm snapshot`)
+    }
     if (!lastRunAt || nowFn().getTime() - Date.parse(lastRunAt) >= 300000) await tick()
     const today = dayKey(nowFn())
     if (earliestDate) {
@@ -1162,7 +1156,6 @@ scans = 0,
     getCalendar,
     getPlanTokens,
     getRangeRecords,
-    getPublishedRangeVersion,
     getTodayAggregates,
     getEarliestDate: discover,
     getSourceEarliestDate,
