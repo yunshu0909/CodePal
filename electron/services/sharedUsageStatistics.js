@@ -1090,7 +1090,12 @@ scans = 0,
     const tailCycles = Array.isArray(cycles) ? cycles : (Array.isArray(cycles?.cycles) ? cycles.cycles : [])
     await discover()
     // 先排轻量预热任务并发布快照，让启动时的慢 tick 期间页面能先读上次存下的数
-    await enqueue(() => preheat(preheatCycles))
+    // 预热失败只放弃本次预热快照，不挡后续 tick / 本月补填 / 每卡最后一期补填照常跑
+    try {
+      await enqueue(() => preheat(preheatCycles))
+    } catch (error) {
+      console.warn(`[usage-statistics] preheat failed (${failureReason(error)}); continuing startup without warm snapshot`)
+    }
     if (!lastRunAt || nowFn().getTime() - Date.parse(lastRunAt) >= 300000) await tick()
     const today = dayKey(nowFn())
     if (earliestDate) {

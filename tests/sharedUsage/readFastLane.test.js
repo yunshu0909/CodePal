@@ -746,9 +746,13 @@ it('预热同批一项读盘 EIO + 另一项慢读：不提前退出，迟到旧
   const slowGate = new Promise((resolve) => { releaseSlow = resolve })
   let markSlowStarted
   const slowStarted = new Promise((resolve) => { markSlowStarted = resolve })
+  let failNov17 = true
   const storage = {
     read: async (key) => {
-      if (key === '2026-11-17') throw Object.assign(new Error('io failed'), { code: 'EIO' })
+      if (key === '2026-11-17' && failNov17) {
+        failNov17 = false
+        throw Object.assign(new Error('io failed'), { code: 'EIO' })
+      }
       if (key === '2026-11-18') {
         markSlowStarted()
         await slowGate
@@ -782,7 +786,7 @@ it('预热同批一项读盘 EIO + 另一项慢读：不提前退出，迟到旧
   // 同批还有慢读没回来，预热任务不能先结束（旧实现 Promise.all 首次 EIO 就抛出，会提前退出）
   expect(outcome).toBeNull()
   releaseSlow()
-  await expect(boot).rejects.toMatchObject({ code: 'EIO' })
+  await expect(boot).resolves.toBeTruthy()
 
   await service.ensureRange('2026-11-18', '2026-11-19', { cutoff: now, force: true })
   await new Promise((resolve) => setImmediate(resolve))
@@ -790,4 +794,61 @@ it('预热同批一项读盘 EIO + 另一项慢读：不提前退出，迟到旧
   expect(range.records.filter((record) => record.source === 'codex').map((record) => record.input)).toEqual([20_000_000])
   expect(entries.get('2026-11-18').sources.codex.status).toBe('ready')
   expect(entries.get('2026-11-18').sources.codex.records[0].input).toBe(20_000_000)
+})
+
+
+it('预热某天读盘 EIO 时 bootstrap 仍完成并照常 tick，之后日历能拿到数据，告警只记稳定错误码', async () => {
+  const entries = new Map()
+  entries.set('metadata', {
+    schemaVersion: SCHEMA,
+    semantics: SEMANTICS,
+    revision: 1,
+    discovered: true,
+    earliestDate: '2026-11-17',
+    dataCutoff: '2026-11-17T16:00:00.000Z',
+    lastRunAt: '2026-01-01T00:00:00.000Z',
+    openDays: [],
+  })
+  const storage = {
+    read: async (key) => {
+      if (key === '2026-07-05') {
+        throw Object.assign(new Error('io failed at /secret/fake/home/day.json'), { code: 'EIO' })
+      }
+      return entries.get(key) ? structuredClone(entries.get(key)) : null
+    },
+    write: async (key, value) => { entries.set(key, structuredClone(value)) },
+    list: async () => [...entries.keys()].filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key)),
+  }
+  const now = new Date('2026-11-18T04:00:00Z')
+  const scanFn = vi.fn(async (id, start) => {
+    if (id !== 'codex') return []
+    return [rec('gpt-6-astra', 20_000_000, start.getTime() + 3600000)]
+  })
+  const service = createSharedUsageStatistics({
+    storage,
+    scanFn,
+    sourceStatusFn: async (id) => (id === 'codex' ? 'present' : 'missing'),
+    earliestFn: async () => '2026-11-17',
+    legacyReadFn: async () => null,
+    nowFn: () => new Date(now.getTime()),
+  })
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const state = await service.bootstrap({
+      cycles: [],
+      preheatCycles: [{ id: 'c1', start: '2026-07-05', end: '2026-07-07', price: 20 }],
+    })
+    expect(state).toMatchObject({ lastRunAt: now.toISOString() })
+    expect(entries.get('metadata').lastRunAt).toBe(now.toISOString())
+    expect(scanFn).toHaveBeenCalled()
+    const logged = warn.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('EIO')
+    expect(logged).not.toContain('/secret/fake/home')
+    expect(logged).not.toContain('io failed')
+
+    const calendar = await service.getCalendar({ month: '2026-11' })
+    expect(calendar.days['2026-11-18']).toMatchObject({ status: 'ready', total: 20_000_000 })
+  } finally {
+    warn.mockRestore()
+  }
 })
