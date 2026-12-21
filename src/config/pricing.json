@@ -1,8 +1,8 @@
 {
-  "version": "2026-12-20.3",
-  "updatedAt": "2026-12-20",
-  "exchangeRate": 6.706,
-  "exchangeRateDate": "2026-12-18",
+  "version": "2026-12-21",
+  "updatedAt": "2026-12-21",
+  "exchangeRate": 6.7083,
+  "exchangeRateDate": "2026-12-21",
   "aliases": {
     "gpt-6-astra-for-law": "gpt-6-astra-law",
     "deepseek-v4-flash": "deepseek-v4.1-flash",
@@ -309,10 +309,10 @@
     },
     "deepseek-v4-1-flash": {
       "displayName": "DeepSeek V4.1 Flash",
-      "input": 0.14912,
-      "output": 0.596481,
-      "cacheRead": 0.002982,
-      "cacheWrite": 0.14912,
+      "input": 0.149069,
+      "output": 0.596276,
+      "cacheRead": 0.002981,
+      "cacheWrite": 0.149069,
       "history": [
         {
           "until": "2026-12-20",
@@ -320,15 +320,22 @@
           "output": 0.594769,
           "cacheRead": 0.002974,
           "cacheWrite": 0.148692
+        },
+        {
+          "until": "2026-12-21",
+          "input": 0.14912,
+          "output": 0.596481,
+          "cacheRead": 0.002982,
+          "cacheWrite": 0.14912
         }
       ]
     },
     "deepseek-v4-flash-vision-exp": {
       "displayName": "DeepSeek V4 Flash (Vision)",
-      "input": 0.14912,
-      "output": 0.596481,
-      "cacheRead": 0.002982,
-      "cacheWrite": 0.14912,
+      "input": 0.149069,
+      "output": 0.596276,
+      "cacheRead": 0.002981,
+      "cacheWrite": 0.149069,
       "history": [
         {
           "until": "2026-12-20",
@@ -336,15 +343,22 @@
           "output": 0.594769,
           "cacheRead": 0.002974,
           "cacheWrite": 0.148692
+        },
+        {
+          "until": "2026-12-21",
+          "input": 0.14912,
+          "output": 0.596481,
+          "cacheRead": 0.002982,
+          "cacheWrite": 0.14912
         }
       ]
     },
     "deepseek-v4-pro": {
       "displayName": "DeepSeek V4 Pro",
-      "input": 0.671041,
-      "output": 2.013123,
-      "cacheRead": 0.022368,
-      "cacheWrite": 0.671041,
+      "input": 0.670811,
+      "output": 2.012432,
+      "cacheRead": 0.02236,
+      "cacheWrite": 0.670811,
       "history": [
         {
           "until": "2026-12-20",
@@ -352,15 +366,22 @@
           "output": 2.007345,
           "cacheRead": 0.022304,
           "cacheWrite": 0.669115
+        },
+        {
+          "until": "2026-12-21",
+          "input": 0.671041,
+          "output": 2.013123,
+          "cacheRead": 0.022368,
+          "cacheWrite": 0.671041
         }
       ]
     },
     "glm-5-3": {
       "displayName": "GLM-5.3",
-      "input": 1.192962,
-      "output": 4.175365,
-      "cacheRead": 0.29824,
-      "cacheWrite": 1.192962,
+      "input": 1.192553,
+      "output": 4.173934,
+      "cacheRead": 0.298138,
+      "cacheWrite": 1.192553,
       "history": [
         {
           "until": "2026-12-20",
@@ -368,22 +389,47 @@
           "output": 4.163383,
           "cacheRead": 0.297385,
           "cacheWrite": 1.189538
+        },
+        {
+          "until": "2026-12-21",
+          "input": 1.192962,
+          "output": 4.175365,
+          "cacheRead": 0.29824,
+          "cacheWrite": 1.192962
         }
       ]
     },
     "glm-5-3-flash": {
       "displayName": "GLM-5.3-Flash",
-      "input": 0.119296,
-      "output": 0.417537,
-      "cacheRead": 0.034298,
-      "cacheWrite": 0.119296
+      "input": 0.119255,
+      "output": 0.417393,
+      "cacheRead": 0.034286,
+      "cacheWrite": 0.119255,
+      "history": [
+        {
+          "until": "2026-12-21",
+          "input": 0.119296,
+          "output": 0.417537,
+          "cacheRead": 0.034298,
+          "cacheWrite": 0.119296
+        }
+      ]
     },
     "glm-5-4": {
       "displayName": "GLM-5.4",
-      "input": 1.192962,
-      "output": 4.175365,
-      "cacheRead": 0.29824,
-      "cacheWrite": 1.192962
+      "input": 1.192553,
+      "output": 4.173934,
+      "cacheRead": 0.298138,
+      "cacheWrite": 1.192553,
+      "history": [
+        {
+          "until": "2026-12-21",
+          "input": 1.192962,
+          "output": 4.175365,
+          "cacheRead": 0.29824,
+          "cacheWrite": 1.192962
+        }
+      ]
     },
     "claude-fable-5": {
       "displayName": "Claude Fable 5",
