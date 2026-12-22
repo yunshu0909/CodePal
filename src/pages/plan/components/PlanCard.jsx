@@ -106,6 +106,8 @@ export default function PlanCard({
     formatToken,
   })
   const pending = Boolean(loading || (cycles === null && view.hasFee))
+  // 账本还没读到：填没填过还不知道，标签和按钮先空着位置，不能说成「没填订阅费」
+  const unread = loading && !view.hasFee
   const selected = view.selected
   const missingModels = selected?.missingModels || []
 
@@ -181,7 +183,7 @@ export default function PlanCard({
           </span>
           <span className="plan-name" title={name}>{name}</span>
         </b>
-        <span className="np-card-acts plan-card-acts">
+        <span className="np-card-acts plan-card-acts" style={unread ? { visibility: 'hidden' } : undefined}>
           {view.tag && (
             <span className={`np-tag np-tag--${view.tag.tone} plan-tag`} data-testid="plan-card-tag">
               {view.tag.text}

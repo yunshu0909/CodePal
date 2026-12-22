@@ -71,3 +71,23 @@ it('本期还没算好：灰块下面写明在统计这期用量', async () => {
   const card = await screen.findByTestId('plan-card')
   expect(await within(card).findByText('正在统计这期用量')).toBeVisible()
 })
+
+it('重开时账本还没读到：不写「没填订阅费」、不出「填订阅费」；读到了照实显示，真没填过的才写', async () => {
+  for (const [filled, tag, button] of [[true, /还剩/, '改价格'], [false, '没填订阅费', '填订阅费']]) {
+    const { api } = openPage(() => (filled ? [cycle(NOW[0], NOW[1], { current: true })] : []))
+    const read = await api.readPlan()
+    const data = filled ? read : { success: true, data: { ...read.data, plan: { version: 0, stopped: false, cycles: [] } } }
+    let arrive
+    api.readPlan.mockImplementation(() => new Promise((resolve) => { arrive = () => resolve(data) }))
+    render(<PlanManagementPage />)
+    const card = await screen.findByTestId('plan-card')
+    expect(within(card).getByText('正在统计这期用量')).toBeVisible()
+    expect(within(card).queryByRole('button', { name: /填订阅费|改价格/ })).toBeNull()
+    for (const text of within(card).queryAllByText(/没填订阅费/)) expect(text).not.toBeVisible()
+    await act(async () => arrive())
+    expect(await within(card).findByRole('button', { name: button })).toBeVisible()
+    expect(within(card).getByTestId('plan-card-tag')).toHaveTextContent(tag)
+    expect(within(card).getByTestId('plan-card-tag')).toBeVisible()
+    cleanup()
+  }
+})
