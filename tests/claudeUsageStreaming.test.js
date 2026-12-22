@@ -126,7 +126,7 @@ describe('TC-102 不整份读文件（内存目标）', () => {
     expect(body).toMatch(/forEachLineWithKey\(/)
     const reader = fs.readFileSync(path.join(import.meta.dirname, '..', 'electron', 'usageLineReader.js'), 'utf-8')
     expect(reader).not.toMatch(/readFile\(|readFileSync\(/)
-    expect(reader).toMatch(/handle\.read\(/)
+    expect(reader).toMatch(/readSync\(handle, buffer/)
   })
 })
 

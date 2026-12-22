@@ -8,6 +8,7 @@
  */
 const path = require('path')
 const os = require('os')
+const scanFs = require('../../scanFs')
 const { forEachLineWithKey } = require('../../usageLineReader')
 const { toBeijingDateKey, toSafeInt } = require('./common')
 
@@ -139,7 +140,7 @@ async function agyStatus(deps = {}) {
  * @returns {Promise<Array<{path: string, sessionId: string}>>}
  */
 async function listAgyTranscriptFiles(deps, options = {}) {
-  const fs = resolveFs(deps)
+  const fs = deps.fsPromises || scanFs
   const pathImpl = deps.pathImpl || path
   const roots = agyRoots(deps)
   const files = []

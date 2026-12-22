@@ -13,6 +13,7 @@ const fs = require('fs/promises')
 const path = require('path')
 const { forEachCodexCandidate, forEachLineWithKey } = require('./usageLineReader')
 const { createFileRecordsRegistry } = require('./usageFileRecords')
+const scanFs = require('./scanFs')
 
 /**
  * 提取 Codex 计量证据，不让正文和工具输出滞留或跨 IPC 传输。
@@ -135,7 +136,7 @@ async function enumerateLogCandidates(basePath, startTime, options = {}) {
   async function collect(currentPath, depth = 0) {
     if (depth > maxDepth) return
     try {
-      const entries = await fs.readdir(currentPath, { withFileTypes: true })
+      const entries = await scanFs.readdir(currentPath, { withFileTypes: true })
       for (const entry of entries) {
         const fullPath = path.join(currentPath, entry.name)
         if (entry.isDirectory()) {
@@ -144,7 +145,7 @@ async function enumerateLogCandidates(basePath, startTime, options = {}) {
         }
         if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
         try {
-          const stat = await fs.stat(fullPath)
+          const stat = await scanFs.stat(fullPath)
           if (stat.mtime < startTime) continue
           candidates.push({ path: fullPath, mtime: stat.mtime, mtimeMs: stat.mtimeMs, size: stat.size })
         } catch {

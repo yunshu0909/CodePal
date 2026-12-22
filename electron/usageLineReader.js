@@ -6,20 +6,25 @@
  * - 能确定不是用量的行：直接跳过；
  * - 可能是用量的行：整行解析，和老读法同一套取法；
  * - 拿不准的（开头和认识的写法对不上、可能用 \u 转义拼出键名）：也整行解析。
- * 快在「跳过」，不快在「猜」：取出来的逐条和逐行解析一样（tests/usageLineReader.test.js 拿老读法当对照）。
+ * 快在「跳过」，不快在「猜」：取出来的逐条和逐行解析一样（tests/sharedUsage/usageLineReader.test.js 拿老读法当对照）。
+ *
+ * 文件是同步读的（原因见 scanFs）：只在扫描子进程里用。
  *
  * @module electron/usageLineReader
  */
-const fs = require('fs/promises')
+const fs = require('fs')
 
 const LF = 10
 const ESCAPE = Buffer.from('\\u00')
 /** 一次读多少；一行比它长就把缓冲翻倍再读 */
-const CHUNK_BYTES = 1 << 20
+const CHUNK_BYTES = 4 << 20
 /** 看开头够认出类型就行 */
 const HEAD_BYTES = 256
 /** Codex 每行开头的固定写法：{"timestamp":"…","type":"…","payload":{"type":"…" */
 const CODEX_HEAD = /^\{"timestamp":"[^"\\]*","type":"([A-Za-z0-9_/.-]+)"(?:,"payload":\{"type":"([A-Za-z0-9_/.-]+)")?/
+
+/** 读文件的缓冲，一份读完才读下一份，可以一直用同一块 */
+let chunk = null
 
 /**
  * 按 LF 逐行给出原始字节；跨块的行会拼整再给，最后没有换行的一行也给
@@ -28,9 +33,9 @@ const CODEX_HEAD = /^\{"timestamp":"[^"\\]*","type":"([A-Za-z0-9_/.-]+)"(?:,"pay
  * @returns {Promise<void>}
  */
 async function forEachLine(filePath, onLine) {
-  const handle = await fs.open(filePath, 'r')
+  const handle = fs.openSync(filePath, 'r')
   try {
-    let buffer = Buffer.allocUnsafe(CHUNK_BYTES)
+    let buffer = (chunk ||= Buffer.allocUnsafe(CHUNK_BYTES))
     let kept = 0
     for (;;) {
       if (kept === buffer.length) {
@@ -38,7 +43,7 @@ async function forEachLine(filePath, onLine) {
         buffer.copy(bigger, 0, 0, kept)
         buffer = bigger
       }
-      const { bytesRead } = await handle.read(buffer, kept, buffer.length - kept, null)
+      const bytesRead = fs.readSync(handle, buffer, kept, buffer.length - kept, null)
       if (bytesRead === 0) break
       const filled = kept + bytesRead
       kept = linesIn(buffer, filled, kept, onLine)
@@ -47,7 +52,7 @@ async function forEachLine(filePath, onLine) {
     }
     if (kept > 0) onLine(buffer, 0, kept)
   } finally {
-    await handle.close()
+    fs.closeSync(handle)
   }
 }
 

@@ -9,6 +9,7 @@
  */
 const path = require('path')
 const os = require('os')
+const scanFs = require('../../scanFs')
 const { pathExists, toBeijingDateKey } = require('./common')
 const { pathKey } = require('../../platform/toolPaths')
 
@@ -154,7 +155,7 @@ function readDshCreatedAt(filePath, sizeBytes, mtimeMs, deps = {}) {
  * @returns {Promise<{candidates: Array<{path: string, mtime: Date, sizeBytes: number}>, failed: number}>}
  */
 async function walkDshSessionLogs(basePath, deps) {
-  const fs = deps.fsPromises || require('fs/promises')
+  const fs = deps.fsPromises || scanFs
   const maxDepth = typeof deps.maxDepth === 'number' ? deps.maxDepth : 6
   const candidates = []
   let failed = 0
