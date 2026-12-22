@@ -5,6 +5,8 @@
  * 和别的来源挤在一个子进程里就得排队，所以各用一个，其余来源共用一个。
  * 用到哪个才启动哪个。
  *
+ * 找最早日要翻几千个文件的开头，一翻一两秒，期间那个子进程干不了别的：另开一个临时的，找完就收。
+ *
  * @module electron/services/usageScanWorkerPool
  */
 const { createUsageScanWorkerRunner } = require('./usageScanWorkerClient')
@@ -27,13 +29,32 @@ function createUsageScanWorkerPool(options = {}) {
   }
 
   const run = (request = {}) => (own.get(request.source) || shared)(request)
-  // 找最早日不急：都给共用的那个，不和大来源补数抢
-  run.earliest = (request) => shared.earliest(request)
   run.releaseWindow = (windowKey) => {
     for (const runner of runners) runner.releaseWindow(windowKey)
   }
+
+  let finder = null
+  let finding = 0
+  let disposed = false
+  run.earliest = async (request) => {
+    // 已经在退出：不再开新的，由共用的那个照「已退出」回绝
+    if (disposed) return shared.earliest(request)
+    finder ??= createUsageScanWorkerRunner(options)
+    const current = finder
+    finding += 1
+    try {
+      return await current.earliest(request)
+    } finally {
+      finding -= 1
+      if (finding === 0) {
+        finder = null
+        await current.dispose()
+      }
+    }
+  }
   run.dispose = async () => {
-    await Promise.all(runners.map((runner) => runner.dispose()))
+    disposed = true
+    await Promise.all([...runners, finder].map((runner) => runner?.dispose()))
   }
   return run
 }

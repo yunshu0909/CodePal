@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { createSharedUsageStatistics, dayKey, nextDay } = require('../../electron/services/sharedUsageStatistics')
+const { createUnassignedQuery } = require('../../electron/services/plan/planUsageService')
 
 const NOW = '2026-09-17T04:00:00Z' // 北京 09-17 中午
 const rec = (day, input, extra = {}) => ({ timestamp: new Date(`${day}T03:00:00Z`), model: 'gpt-6-astra', provider: 'openai', project: 'p', input, output: 1, cacheRead: 2, cacheCreate: 3, ...extra })
@@ -63,6 +64,69 @@ describe('今天先出来', () => {
     await boot
     expect(Object.keys(calendar.days)).toHaveLength(17)
     expect(calendar).toMatchObject({ earliestDate: '2026-07-20', total: 17 * 27, loading: false })
+  })
+
+  it('整月早就存着、直接给了：后来找到更早的一天，通知页面重读，才能往前翻月份', async () => {
+    const h = setup()
+    await h.service.ensureRange('2026-09-01', '2026-09-18')
+    const finding = gate()
+    const restarted = setup({ entries: h.entries, stuck: { earliest: finding.opened } })
+    await restarted.service.ensureRange('2026-09-17', '2026-09-18')
+    const boot = restarted.service.bootstrap([{ start: '2026-09-01', end: '2026-10-01' }])
+    await settle(30)
+    expect((await restarted.service.getCalendar({ month: '2026-09' })).earliestDate).toBe('2026-09-01')
+    const heard = []
+    restarted.service.subscribe((event) => heard.push(event.kind))
+    finding.open()
+    await boot
+    expect(heard).toEqual([undefined])
+    expect((await restarted.service.getCalendar({ month: '2026-09' })).earliestDate).toBe('2026-07-20')
+  })
+
+  it('一条用量都还没见到：可能是刚装上，整月等找完最早日再说，不写一堆空日子', async () => {
+    const finding = gate()
+    const h = setup({ earliest: null, stuck: { earliest: finding.opened } })
+    h.scanFn.mockImplementation(async () => [])
+    const boot = h.service.bootstrap([])
+    let calendar = null
+    const asked = h.service.getCalendar({ month: '2026-09' }).then((value) => { calendar = value })
+    await settle(40)
+    expect(calendar).toBeNull()
+    finding.open()
+    await asked
+    await boot
+    expect(calendar).toMatchObject({ earliestDate: null, days: {} })
+    expect([...h.entries.keys()].sort()).toEqual(['2026-09-17', 'metadata'])
+  })
+
+  it('先算今天、最近几天和每张卡这一期；整月、「没算进订阅」、往期都排在它们后面，不插队', async () => {
+    const today = gate()
+    const h = setup({ stuck: { scan: (id, day) => (day === '2026-09-17' ? today.opened : undefined) } })
+    // 两张卡：离得近的那期要补的天数少，先出
+    const boot = h.service.bootstrap([{ start: '2026-09-05', end: '2026-10-05' }, { start: '2026-09-08', end: '2026-10-08' }])
+    await settle(10)
+    // 页面一打开就都来要，往期也开始要了
+    const month = h.service.getCalendar({ month: '2026-09' })
+    const unassigned = createUnassignedQuery({ statistics: h.service, catalog: { list: () => ({ plans: [], payg: [] }) }, pricingFn: () => ({ models: {}, aliases: {} }) })
+    const loose = unassigned({ start: '2026-09-01', end: '2026-10-01' })
+    void h.service.getRangeRecords('2026-08-20', '2026-09-01', { wait: false })
+    await settle(10)
+    today.open()
+    expect(Object.keys((await month).days)).toHaveLength(17)
+    expect((await loose).unassigned[0].tokens).toBe(17 * 27)
+    await boot
+    await settle(200)
+    expect(h.scanned.slice(0, 17)).toEqual(['2026-09-17', ...daysBetween('2026-09-10', '2026-09-17'), ...daysBetween('2026-09-08', '2026-09-10'), ...daysBetween('2026-09-05', '2026-09-08'), ...daysBetween('2026-09-01', '2026-09-05')])
+    expect(h.scanned.slice(17).sort()).toEqual(daysBetween('2026-08-20', '2026-09-01'))
+  })
+
+  it('启动没成也不能让整月一直等着', async () => {
+    const h = setup()
+    const write = h.storage.write.getMockImplementation()
+    h.storage.write.mockImplementationOnce(async () => { throw Object.assign(new Error('满了'), { code: 'ENOSPC' }) })
+    await expect(h.service.bootstrap([])).rejects.toThrow('满了')
+    h.storage.write.mockImplementation(write)
+    expect(Object.keys((await h.service.getCalendar({ month: '2026-09' })).days)).toHaveLength(17)
   })
 
   it('翻以前的月份时，进度不带今天', async () => {

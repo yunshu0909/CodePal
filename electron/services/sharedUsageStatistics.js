@@ -122,6 +122,8 @@ function createSharedUsageStatistics(options = {}) {
     dataCutoff = null,
     revision = 0,
     ticking = null,
+    // 启动时「今天、最近几天、每张卡这一期」算完；整月和不急的查询排在它们后面，不插队
+    opening = Promise.resolve(),
     lastRunAt = null,
     scans = 0,
     // 对外只读的已发布快照：只在队列任务结束时整体替换，队列外不读盘不写 days
@@ -366,6 +368,7 @@ function createSharedUsageStatistics(options = {}) {
     await initialize()
     if (discovered) return earliestDate
     if (discoveryPromise) return discoveryPromise
+    const before = earliestDate
     discoveryPromise = (async () => {
       if (!earliestProbed) {
         noteEarliest(await (earliestFn ? earliestFn() : earliestAmong(SOURCES)))
@@ -383,6 +386,8 @@ function createSharedUsageStatistics(options = {}) {
       const complete = hints.every((hint) => hint.status === 'fulfilled')
       if (!complete && !earliestDate) earliestDate = dayKey(nowFn())
       discovered = complete
+      // 页面可能已经拿「算过的里面最早的」显示了：找到更早的要叫它重读，才能往前翻月份
+      if (before && earliestDate !== before) emit(listeners, changeEvent())
       return earliestDate
     })().finally(() => {
       discoveryPromise = null
@@ -686,7 +691,10 @@ function createSharedUsageStatistics(options = {}) {
     // 从头列起：补到一半又有人要更早的日子时，窗口里不会缺那时候的文件
     openWindow: () => openWindow(new Date(0)),
     closeWindow,
-    fillDays: (start, end, window) => ensureRange(start, end, { window, publish: false }),
+    fillDays: async (start, end, window) => {
+      await opening
+      await ensureRange(start, end, { window, publish: false })
+    },
     onSlice: () => emit(listeners, changeEvent({ kind: 'history' })),
     onDone: () => emit(listeners, changeEvent()),
     onError: (error) => console.warn(`[usage-statistics] history fill stopped (${failureReason(error)}); will retry on next request`),
@@ -792,9 +800,11 @@ function createSharedUsageStatistics(options = {}) {
       if (retryDate)
         await ensureRange(retryDate, nextDay(retryDate), { cutoff: new Date(dataCutoff || nowFn()), retry: true })
       else if (earliestDate && firstDayOf(month) < end) {
-        const currentSnapshot = () => effectiveSnapshot(published, dataCutoff || nowFn())
-        if (!isMonthReady(currentSnapshot())) await ensureRange(firstDayOf(month), end)
-        if (!isMonthReady(currentSnapshot())) await ensureRange(firstDayOf(month), end)
+        const isReady = () => isMonthReady(effectiveSnapshot(published, dataCutoff || nowFn()))
+        if (!isReady()) await opening
+        if (!isReady()) await ensureRange(firstDayOf(month), end)
+        // 排队时过了零点，截止时间变了：再补一次
+        if (!isReady()) await ensureRange(firstDayOf(month), end)
       }
       return finish(effectiveSnapshot(published, dataCutoff || nowFn()))
     } finally {
@@ -916,12 +926,15 @@ function createSharedUsageStatistics(options = {}) {
    * 一段日期里所有来源的用量（套餐归属用），每天按 来源 + 供应商 + 模型 合成几行；同时报出哪些来源失败、哪些天只有旧总数。
    * 返回的行是共用的，只能读不能改。
    * @param {string} start 含 @param {string} end 不含
-   * @param {{wait?: boolean}} [options] wait:false：没算好就先回 pending，缺的日子放到后台补，补好会通知
+   * @param {{wait?: boolean, urgent?: boolean}} [options]
+   *   wait:false：没算好就先回 pending，缺的日子放到后台补，补好会通知；
+   *   urgent:false：要补的话排在启动时那几步后面
    * @returns {Promise<object>}
    */
-  async function getRangeRecords(start, end, { wait = true } = {}) {
+  async function getRangeRecords(start, end, { wait = true, urgent = true } = {}) {
     if (!initializedReady) await initialize()
     if (!validDay(start) || !validDay(end) || end <= start) throw Error('INVALID_RANGE')
+    if (!urgent && !(published.cutoff && snapshotReady(published, dates(start, end, new Date(published.cutoff))))) await opening
     const snap0 = published
     const requestCutoff = new Date(snap0.cutoff || dataCutoff || nowFn())
     const notReady = () => ({
@@ -1076,7 +1089,15 @@ function createSharedUsageStatistics(options = {}) {
       for (const [key, entry] of loaded) if (!days.has(key)) days.set(key, entry)
     }
   }
-  async function bootstrap(cycles = []) {
+  function bootstrap(cycles) {
+    let finishOpening
+    opening = new Promise((resolve) => {
+      finishOpening = resolve
+    })
+    // 没走到那一步就出错了，也不能让别的一直等着
+    return open(cycles, finishOpening).finally(finishOpening)
+  }
+  async function open(cycles, finishOpening) {
     // 兼容两种入参：数组（旧调用）同时用于预热与补填；对象由主进程给出全量预热周期 + 每卡最后一期补填
     const preheatCycles = Array.isArray(cycles) ? cycles : (Array.isArray(cycles?.preheatCycles) ? cycles.preheatCycles : [])
     const tailCycles = Array.isArray(cycles) ? cycles : (Array.isArray(cycles?.cycles) ? cycles.cycles : [])
@@ -1093,18 +1114,17 @@ function createSharedUsageStatistics(options = {}) {
     const discovering = discovered ? null : discover()
     // 真正的失败由下面的 await 抛出；这里只是不让它在等别的时变成没人管的报错
     discovering?.catch(() => {})
-    const earliestBefore = earliestDate
     const today = dayKey(nowFn())
     const fillFrom = (day) => ensureRange(earliestProbed && earliestDate > day ? earliestDate : day, nextDay(today))
     // 已经知道有用量：先补最近几天。一条都还没见到的，等找完最早日再说，不给新用户写一堆空日子
     if (earliestDate) await fillFrom(firstRecentDay(today))
-    // 只补每张卡最后一期；往期已在预热快照里，不因为预热去扫历史日志
-    for (const c of tailCycles) if (c?.start && c?.end) await ensureRange(c.start, c.end)
+    // 只补每张卡最后一期，要补的天数少的先补；往期已在预热快照里，不因为预热去扫历史日志
+    const latestFirst = tailCycles.filter((c) => c?.start && c?.end).sort((a, b) => (a.start < b.start ? 1 : -1))
+    for (const c of latestFirst) await ensureRange(c.start, c.end)
+    finishOpening()
     if (discovering) {
       await discovering
       await enqueue(() => storage.write('metadata', metadata()))
-      // 翻月份、往期从哪天开始都看最早日：变了要告诉页面
-      if (earliestDate !== earliestBefore) emit(listeners, changeEvent())
     }
     if (earliestDate) {
       await fillFrom(firstRecentDay(today))

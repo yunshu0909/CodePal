@@ -138,14 +138,41 @@ describe('几个扫描子进程分工', () => {
     for (const source of ['codepal', 'crewdeck-claude', 'codex', 'agy', 'zcode', 'kimi', 'minimax', 'crewdeck-dsh']) await ask(source)
     const sources = children.map((child) => child.postMessage.mock.calls.map(([message]) => message.source))
     expect(sources).toEqual([['claude', 'codepal', 'crewdeck-claude'], ['codex'], ['agy', 'zcode', 'kimi', 'minimax', 'crewdeck-dsh']])
-    // 找最早日都给共用的那个，不和大来源补数抢
-    await pool.earliest({ source: 'claude', homeDir: '/home/u' })
-    expect(children[2].postMessage.mock.calls.at(-1)[0]).toMatchObject({ type: 'earliest', source: 'claude' })
     pool.releaseWindow('w')
     for (const child of children) expect(child.postMessage.mock.calls.at(-1)[0]).toEqual({ type: 'releaseWindow', windowKey: 'w' })
     await pool.dispose()
     for (const child of children) expect(child.kill).toHaveBeenCalledTimes(1)
     await expect(ask('claude')).rejects.toMatchObject({ disposed: true })
+    expect(children).toHaveLength(3)
+  })
+
+  it('找最早日单独用一个临时的，不挡扫描；同时找几家共用，都找完就收；下次再找再开', async () => {
+    const children = []
+    const pool = createUsageScanWorkerPool({
+      forkFn: () => { const child = fakeChild(); children.push(child); return child },
+      logger: { warn: vi.fn() },
+    })
+    const answer = (child, index, earliest) => child.emit('message', { id: child.postMessage.mock.calls[index][0].id, ok: true, earliest })
+    const claude = pool.earliest({ source: 'claude', homeDir: '/home/u' })
+    const agy = pool.earliest({ source: 'agy', homeDir: '/home/u' })
+    expect(children).toHaveLength(1)
+    expect(children[0].postMessage.mock.calls.map(([message]) => [message.type, message.source])).toEqual([['earliest', 'claude'], ['earliest', 'agy']])
+    // 正在找的时候要扫描：不和它挤
+    void pool({ source: 'agy', ...day(1), homeDir: '/home/u', windowKey: 'w' }).catch(() => {})
+    expect(children).toHaveLength(2)
+    answer(children[0], 0, '2026-08-06')
+    expect(await claude).toBe('2026-08-06')
+    expect(children[0].kill).not.toHaveBeenCalled()
+    answer(children[0], 1, null)
+    expect(await agy).toBeNull()
+    expect(children[0].kill).toHaveBeenCalledTimes(1)
+    const again = pool.earliest({ source: 'codex', homeDir: '/home/u' })
+    expect(children).toHaveLength(3)
+    // 正在找的时候退出应用：一起结束，不当成「没有记录」
+    await pool.dispose()
+    await expect(again).rejects.toMatchObject({ disposed: true })
+    expect(children[2].kill).toHaveBeenCalledTimes(1)
+    await expect(pool.earliest({ source: 'codex', homeDir: '/home/u' })).rejects.toMatchObject({ disposed: true })
     expect(children).toHaveLength(3)
   })
 })

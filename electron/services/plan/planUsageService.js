@@ -202,7 +202,8 @@ function createPlanUsageQuery({
 function createUnassignedQuery({ statistics, catalog, pricingFn = getEffectivePricing }) {
   const { routeRecords } = require('./planRouting');
   return async ({ start, end }) => {
-    const range = await statistics.getRangeRecords(start, end);
+    // 排在页面下面的一块：第一次打开时让各张卡的本期先算
+    const range = await statistics.getRangeRecords(start, end, { urgent: false });
     const catalogSnapshot = catalog.list();
     const plans = catalogSnapshot.plans;
     const routed = routeRecords(range.records, plans, catalogSnapshot.payg);
