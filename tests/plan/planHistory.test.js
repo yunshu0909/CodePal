@@ -138,6 +138,16 @@ describe('订阅往期（接口 C）', () => {
     expect(c3).toMatchObject({ id: 'c3', current: true, valueUSD: 30, multiplier: 1.5 })
   })
 
+  it('还没找到这张卡最早用到哪天：跟着往期一起说；找到了、或者还没填订阅费，就不说', async () => {
+    const cycle = { id: 'c1', start: '2026-11-20', end: '2026-12-20', price: 20 }
+    let searching = true
+    const make = (cycles) => createPlanHistory({ ledger: makeLedger(planOf('claude', cycles)), catalog, statistics: makeStats([]), pricingFn: () => pricing, nowFn, searchingFn: (id) => id === 'claude' && searching })
+    expect((await make([cycle])('claude')).searching).toBe(true)
+    expect(await make([])('claude')).toEqual({ planId: 'claude', cycles: [] })
+    searching = false
+    expect(await make([cycle])('claude')).not.toHaveProperty('searching')
+  })
+
   it('P-01 人民币套餐按 exchangeRate 折美元后算倍数和回本天', async () => {
     const cycles = [{ id: 'z1', start: '2026-12-01', end: '2027-01-01', price: 67.3 }]
     const records = [rec('2026-12-02', 'glm-5.3', 15_000_000, { source: 'zcode', provider: 'zhipu' })]

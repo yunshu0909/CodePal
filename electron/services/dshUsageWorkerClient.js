@@ -4,7 +4,7 @@
  * 负责：
  * - 懒启动并复用 Electron utilityProcess
  * - 请求/响应配对、超时与崩溃兜底
- * - 任何失败都 fail-soft 返回空数组，绝不让调用方感知到崩溃
+ * - 普通扫描失败返回空数组；严格扫描失败就报错，应用退出打断的带 `disposed`，调用方凭它不落盘
  *
  * @module electron/services/dshUsageWorkerClient
  */
@@ -41,8 +41,12 @@ function createDshWorkerRunner(options = {}) {
   })
 
   let child = null
+  let disposed = false
   let nextId = 1
   const pending = new Map()
+
+  /** @returns {Error} 没扫成；是应用退出打断的就标明，不能记成「读不出」 */
+  const unavailable = () => Object.assign(new Error('DSH_WORKER_UNAVAILABLE'), disposed ? { disposed: true } : {})
 
   /**
    * 结束所有等待中的请求
@@ -53,7 +57,7 @@ function createDshWorkerRunner(options = {}) {
     const dropped = pending.size
     for (const [, entry] of pending) {
       clearTimeout(entry.timer)
-      if (entry.strictScan) entry.reject(new Error('DSH_WORKER_UNAVAILABLE'))
+      if (entry.strictScan) entry.reject(unavailable())
       else entry.resolve([])
     }
     pending.clear()
@@ -112,7 +116,11 @@ function createDshWorkerRunner(options = {}) {
    */
   function runDshScanInWorker(start, end, { strictScan = false, windowKey, windowStart } = {}) {
     return new Promise((resolve, reject) => {
-      const fail = () => strictScan ? reject(new Error('DSH_WORKER_UNAVAILABLE')) : resolve([])
+      const fail = () => strictScan ? reject(unavailable()) : resolve([])
+      if (disposed) {
+        fail()
+        return
+      }
       let requestChild
       try {
         requestChild = ensureChild()
@@ -171,6 +179,7 @@ function createDshWorkerRunner(options = {}) {
 
   /** 应用退出时释放：结束子进程，等待中的请求按原有降级规则了结 */
   runDshScanInWorker.dispose = async () => {
+    disposed = true
     const current = child
     child = null
     failAllPending(null)

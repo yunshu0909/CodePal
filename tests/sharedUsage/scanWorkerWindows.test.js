@@ -199,6 +199,36 @@ describe('DSH 的扫描子进程', () => {
     expect([...opened.values()].every((times) => times === 1)).toBe(true)
   })
 
+  it('退出时正在扫的标明是退出打断，不算读不出；退出以后不再启动', async () => {
+    const child = fakeChild()
+    const forkFn = vi.fn(() => child)
+    const warn = vi.fn()
+    const run = createDshWorkerRunner({ homeDir: '/home/u', forkFn, logger: { warn } })
+    const range = [new Date(day(1).start), new Date(day(1).end)]
+    const strict = run(...range, { strictScan: true })
+    const loose = run(...range)
+    await run.dispose()
+    await expect(strict).rejects.toMatchObject({ message: 'DSH_WORKER_UNAVAILABLE', disposed: true })
+    expect(await loose).toEqual([])
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+    await expect(run(...range, { strictScan: true })).rejects.toMatchObject({ disposed: true })
+    expect(await run(...range)).toEqual([])
+    await run.dispose()
+    expect(forkFn).toHaveBeenCalledTimes(1)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('不是退出、是子进程自己没了：照旧算读不出，不带退出标记', async () => {
+    const child = fakeChild()
+    const run = createDshWorkerRunner({ homeDir: '/home/u', forkFn: () => child, logger: { warn: vi.fn() } })
+    const strict = run(new Date(day(1).start), new Date(day(1).end), { strictScan: true })
+    child.emit('exit', 1)
+    const error = await strict.catch((reason) => reason)
+    expect(error.message).toBe('DSH_WORKER_UNAVAILABLE')
+    expect(error.disposed).toBeUndefined()
+  })
+
   it('有窗口才把窗口带给子进程，用完能释放；没启动过就不为释放启动', async () => {
     const child = fakeChild(() => ({ ok: true, records: [] }))
     const forkFn = vi.fn(() => child)

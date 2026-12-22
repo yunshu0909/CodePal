@@ -59,10 +59,11 @@ function failedOf(range, relevant) {
 }
 
 /**
- * @param {{ledger: object, catalog: object, statistics: object, pricingFn?: Function, nowFn?: Function}} deps
- * @returns {(planId: string) => Promise<{planId: string, cycles: Array<object>}>}
+ * @param {{ledger: object, catalog: object, statistics: object, pricingFn?: Function, nowFn?: Function, searchingFn?: Function}} deps
+ *   searchingFn(planId)：还没找到这张卡最早用到哪天，往期可能还没列全
+ * @returns {(planId: string) => Promise<{planId: string, cycles: Array<object>, searching?: true}>}
  */
-function createPlanHistory({ ledger, catalog, statistics, pricingFn = getEffectivePricing, nowFn = () => new Date() }) {
+function createPlanHistory({ ledger, catalog, statistics, pricingFn = getEffectivePricing, nowFn = () => new Date(), searchingFn = () => false }) {
   return async (planId) => {
     const snapshot = await ledger.readLedger(planId)
     const catalogSnapshot = catalog.list()
@@ -176,7 +177,7 @@ function createPlanHistory({ ledger, catalog, statistics, pricingFn = getEffecti
         exchangeRate,
       })
     }
-    return { planId, cycles: result }
+    return { planId, cycles: result, ...(searchingFn(planId) ? { searching: true } : {}) }
   }
 }
 

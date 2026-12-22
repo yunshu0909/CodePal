@@ -221,20 +221,21 @@ export function describeNoFeeHint({ plan, metadata, today, tokens, cost, formatT
 }
 /**
  * 往期还没算完时写明在算哪期、还剩几期。后台从近到远补，正在算的就是没算好的里最近的那期。
- * @param {Array<object>} list 归一后的周期，最后一个是本期 @returns {string} 都算完了为 ''
+ * 还没找到最早用到哪天、一期往期都列不出来时，先说还在统计。
+ * @param {Array<object>} list 归一后的周期，最后一个是本期 @param {boolean} [searching] 还在找最早那天 @returns {string} 都算完了为 ''
  */
-export function pastPendingText(list) {
+export function pastPendingText(list, searching = false) {
   const waiting = list.slice(0, -1).filter((cycle) => cycle.pending)
-  if (!waiting.length) return ''
+  if (!waiting.length) return searching && list.length === 1 ? '往期还在统计' : ''
   const computing = waiting.at(-1)
   return `往期还在统计：正在算 ${formatRange(computing.start, computing.end)}，还剩 ${waiting.length} 期`
 }
 /**
  * 卡片视图：状态、标签、选中那期的数字和副行。
- * @param {object} input plan / normalized cycles / selectedIndex / today / metadata / currency / monthUsage
+ * @param {object} input plan / normalized cycles / searching / selectedIndex / today / metadata / currency / monthUsage
  * @returns {object}
  */
-export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadata, currency = 'USD', monthUsage = null, monthFailed = false, formatToken = (n) => String(n) }) {
+export function buildPlanView({ plan, cycles, searching = false, selectedIndex = -1, today, metadata, currency = 'USD', monthUsage = null, monthFailed = false, formatToken = (n) => String(n) }) {
   const hasFee = hasFeePlan(plan)
   const list = normalizeCycles(cycles, currency)
   const currentIndex = list.length ? list.length - 1 : -1
@@ -274,7 +275,7 @@ export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadat
     hasFee, state, paused, expired, daysLeft, tag, buttonLabel, list, currentIndex, selectedIndex: safeSelected,
     selected, current, isCurrent, selectedFail, fullMissing, partialMissing, fee,
     pending: selectedPending,
-    pastPending: pastPendingText(list),
+    pastPending: pastPendingText(list, searching),
     rangeText: selected ? formatRange(selected.start, selected.end) : '',
     multiplierText: selectedPending ? '' : selected ? formatMultiplier(selected.multiplier) : '—',
     heroPrefix: partialMissing ? '至少 ' : '',

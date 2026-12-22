@@ -97,6 +97,7 @@ export default function PlanCard({
   const view = buildPlanView({
     plan,
     cycles: cycles || [],
+    searching: history.searching,
     selectedIndex,
     today,
     metadata,

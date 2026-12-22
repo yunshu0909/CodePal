@@ -9,13 +9,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 /** @param {string} planId @param {{version?: number, revision?: number, statsRevision?: number, priceRevision?: number}} [deps] @returns {object} */
 export default function usePlanHistory(planId, { version, revision, statsRevision, priceRevision } = {}) {
   const supported = typeof window !== 'undefined' && typeof window.electronAPI?.planHistory === 'function'
-  const [state, setState] = useState(() => ({ cycles: null, loading: supported, error: null, loaded: false }))
+  const [state, setState] = useState(() => ({ cycles: null, searching: false, loading: supported, error: null, loaded: false }))
   const alive = useRef(true)
   const ticket = useRef(0)
   const read = useCallback(async () => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null
     if (typeof api?.planHistory !== 'function') {
-      setState({ cycles: null, loading: false, error: null, loaded: false })
+      setState({ cycles: null, searching: false, loading: false, error: null, loaded: false })
       return null
     }
     const my = ++ticket.current
@@ -25,7 +25,7 @@ export default function usePlanHistory(planId, { version, revision, statsRevisio
       if (!alive.current || my !== ticket.current) return null
       if (!result?.success) throw new Error(result?.error || 'PLAN_HISTORY_FAILED')
       const cycles = Array.isArray(result.data?.cycles) ? result.data.cycles : []
-      setState({ cycles, loading: false, error: null, loaded: true })
+      setState({ cycles, searching: result.data?.searching === true, loading: false, error: null, loaded: true })
       return cycles
     } catch {
       if (!alive.current || my !== ticket.current) return null

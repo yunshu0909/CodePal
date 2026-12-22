@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { createSharedUsageStatistics, dayKey, nextDay } = require('../../electron/services/sharedUsageStatistics')
 const { createUnassignedQuery } = require('../../electron/services/plan/planUsageService')
+const { createDshWorkerRunner } = require('../../electron/services/dshUsageWorkerClient')
 
 const NOW = '2026-09-17T04:00:00Z' // 北京 09-17 中午
 const rec = (day, input, extra = {}) => ({ timestamp: new Date(`${day}T03:00:00Z`), model: 'gpt-6-astra', provider: 'openai', project: 'p', input, output: 1, cacheRead: 2, cacheCreate: 3, ...extra })
@@ -301,6 +302,29 @@ describe('几个来源同时扫', () => {
     await filling
     expect(h.entries.has('2026-09-17')).toBe(false)
     expect(executor.releaseWindow).toHaveBeenCalledTimes(1)
+  })
+
+  it('退出时只剩 DSH 还在扫：这天不落盘，也不把之前读好的盖成「读不出」', async () => {
+    const day = '2026-09-17'
+    const child = { on: () => {}, postMessage: vi.fn(), kill: vi.fn() } // 一直不回话
+    const dsh = createDshWorkerRunner({ forkFn: () => child, logger: { warn: vi.fn() } })
+    let closing = false
+    const h = setup({ earliest: day })
+    h.scanFn.mockImplementation(async (id, start, end) => {
+      if (id !== 'dsh' || dayKey(start) !== day) return []
+      return closing ? dsh(start, end, { strictScan: true }) : [rec(day, 8, { model: 'deepseek-flash' })]
+    })
+    await h.service.tick()
+    const before = structuredClone(h.entries.get(day))
+    expect(before.sources.dsh).toMatchObject({ status: 'ready', records: [{ input: 8 }] })
+    closing = true
+    h.setNow('2026-09-17T04:10:00Z')
+    const refreshing = h.service.tick()
+    await settle(40)
+    expect(child.postMessage).toHaveBeenCalledTimes(1)
+    await dsh.dispose()
+    await refreshing
+    expect(h.entries.get(day)).toEqual(before)
   })
 
   it('找最早日交给扫描子进程；补充来源没找成的话，下次打开再找', async () => {

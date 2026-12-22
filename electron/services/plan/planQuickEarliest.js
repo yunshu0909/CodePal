@@ -11,20 +11,28 @@
  * @param {(planId: string) => Promise<string|null|undefined>} earliestFn - 真正去算；undefined 表示历史还没算完、现在说不准
  * @param {object} [options]
  * @param {number} [options.waitMs] - 最多等多久
- * @param {(planId: string) => void} [options.onLate] - 先给了旧的、后来算出来不一样：叫页面重读
- * @returns {(planId: string) => Promise<string|null>}
+ * @param {(planId: string) => void} [options.onLate] - 先给了旧的、后来有了结果（不一样、没有或找不成）：叫页面重读
+ * @returns {(planId: string) => Promise<string|null>} 附带 searching(planId)：这张卡还一遍都没找完
  */
 function createQuickEarliest(earliestFn, { waitMs = 150, onLate = () => {} } = {}) {
   const known = new Map()
+  const failed = new Set()
   const running = new Map()
   const lastKnown = (planId) => known.get(planId) ?? null
+  const searching = (planId) => !known.has(planId) && !failed.has(planId)
 
   async function find(planId, job) {
-    const day = await earliestFn(planId)
-    const before = lastKnown(planId)
-    if (day !== undefined) known.set(planId, day)
-    if (job.answeredEarly && lastKnown(planId) !== before) onLate(planId)
-    return lastKnown(planId)
+    const before = { day: lastKnown(planId), searching: searching(planId) }
+    try {
+      const day = await earliestFn(planId)
+      if (day !== undefined) known.set(planId, day)
+      return lastKnown(planId)
+    } catch (error) {
+      failed.add(planId)
+      throw error
+    } finally {
+      if (job.answeredEarly && (lastKnown(planId) !== before.day || searching(planId) !== before.searching)) onLate(planId)
+    }
   }
 
   function start(planId) {
@@ -36,7 +44,7 @@ function createQuickEarliest(earliestFn, { waitMs = 150, onLate = () => {} } = {
     return job
   }
 
-  return async (planId) => {
+  const quick = async (planId) => {
     const job = running.get(planId) || start(planId)
     let timer
     const givingUp = new Promise((resolve) => {
@@ -51,6 +59,8 @@ function createQuickEarliest(earliestFn, { waitMs = 150, onLate = () => {} } = {
       clearTimeout(timer)
     }
   }
+  quick.searching = searching
+  return quick
 }
 
 module.exports = { createQuickEarliest }

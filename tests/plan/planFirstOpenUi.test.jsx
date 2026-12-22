@@ -17,15 +17,15 @@ const computing = { pending: true, valueUSD: null, multiplier: null, breakevenDa
 const PAST = [['2026-09-13', '2026-10-13'], ['2026-10-13', '2026-11-13'], ['2026-11-13', '2026-12-13']]
 const NOW = ['2026-12-13', '2027-01-13']
 
-/** @param {() => Array<object>} historyOf 每次问往期给什么 */
-function openPage(historyOf) {
+/** @param {() => Array<object>} historyOf 每次问往期给什么 @param {() => boolean} [searchingOf] 是不是还在找最早那天 */
+function openPage(historyOf, searchingOf = () => false) {
   const changed = []
   const plan = { price: 100, billingDay: 13, autoRenew: true, version: 1, stopped: false, cycles: [{ id: `${NOW[0]}:${NOW[1]}:0`, start: NOW[0], end: NOW[1], price: 100 }] }
   const api = {
     listPlanCatalog: vi.fn(async () => ({ success: true, data: { plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }], templates: [] } })),
     readPlan: vi.fn(async () => ({ success: true, data: { plan, today: '2026-12-20', metadata: { type: 'Pro' } } })),
     queryPlan: vi.fn(async ({ cycleId }) => ({ success: true, data: { version: 1, cycleId, total: 950, models: [], missingCount: 0, exchangeRate: 6.73 } })),
-    planHistory: vi.fn(async ({ planId }) => ({ success: true, data: { planId, cycles: historyOf() } })),
+    planHistory: vi.fn(async ({ planId }) => ({ success: true, data: { planId, cycles: historyOf(), ...(searchingOf() && { searching: true }) } })),
     queryUnassignedUsage: vi.fn(async () => ({ success: true, data: { unassigned: [], ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73 } })),
     aggregateUsageCalendar: vi.fn(async () => ({ success: true, data: { days: {} } })),
     onUsageStatisticsChanged: (callback) => { changed.push(callback); return () => changed.splice(changed.indexOf(callback), 1) },
@@ -61,6 +61,25 @@ it('往期还没算完：本期倍数照出，下面写正在算哪期、还剩�
   // 真的变了：本期和未归也都重取
   expect(api.queryPlan.mock.calls.length).toBeGreaterThan(before.queryPlan)
   expect(api.queryUnassignedUsage.mock.calls.length).toBeGreaterThan(before.queryUnassignedUsage)
+})
+
+it('还没找到最早用到哪天，往期一根都列不出来：先写「往期还在统计」；找完真没有往期就收起', async () => {
+  let searching = true
+  const { notify } = openPage(() => [cycle(NOW[0], NOW[1], { current: true })], () => searching)
+  render(<PlanManagementPage />)
+  const card = await screen.findByTestId('plan-card')
+  expect(await within(card).findByText('5.0×', { selector: '.plan-hero' })).toBeVisible()
+  expect(within(card).getByTestId('plan-past-pending')).toHaveTextContent(/^往期还在统计$/)
+  searching = false
+  await notify({ revision: 2 })
+  expect(within(card).queryByTestId('plan-past-pending')).toBeNull()
+  cleanup()
+  // 往期已经列出来了：重开时再找一遍最早日，不在旁边多写一句
+  openPage(() => [cycle(PAST[2][0], PAST[2][1]), cycle(NOW[0], NOW[1], { current: true })], () => true)
+  render(<PlanManagementPage />)
+  const again = await screen.findByTestId('plan-card')
+  expect(await within(again).findAllByTestId('plan-past-bar')).toHaveLength(2)
+  expect(within(again).queryByTestId('plan-past-pending')).toBeNull()
 })
 
 it('本期还没算好：灰块下面写明在统计这期用量', async () => {

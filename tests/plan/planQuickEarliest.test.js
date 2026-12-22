@@ -72,6 +72,29 @@ describe('最早用量日：先给知道的', () => {
     expect(await quick('p-google001')).toBeNull()
   })
 
+  it('还没找过一遍的卡说得出「还在找」；找完是没有、或者找不成，也叫页面重读一次，不来回叫', async () => {
+    for (const settle of [(job) => job.resolve(null), (job) => job.reject(new Error('读不了'))]) {
+      const jobs = []
+      const onLate = vi.fn()
+      const quick = createQuickEarliest(() => { const job = deferred(); jobs.push(job); return job.promise }, { waitMs: 150, onLate })
+      expect(quick.searching('claude')).toBe(true)
+      for (const times of [1, 1]) {
+        const asked = quick('claude')
+        await vi.advanceTimersByTimeAsync(150)
+        expect(await asked).toBeNull()
+        settle(jobs.at(-1))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(onLate).toHaveBeenCalledTimes(times)
+        expect(quick.searching('claude')).toBe(false)
+      }
+      expect(quick.searching('codex')).toBe(true)
+    }
+    // 历史还没算完、现在说不准：还算在找
+    const quick = createQuickEarliest(async () => undefined, { waitMs: 150 })
+    await quick('p-google001')
+    expect(quick.searching('p-google001')).toBe(true)
+  })
+
   it('各张卡各算各的；算不出照样报错，下次重新算', async () => {
     const earliestFn = vi.fn(async (id) => { if (id === 'codex') throw new Error('读不了'); return '2026-08-06' })
     const quick = createQuickEarliest(earliestFn, { waitMs: 150 })
