@@ -109,11 +109,33 @@ describe('订阅往期（接口 C）', () => {
       breakevenDay: null,
     })
     expect(c3.multiplier).toBeCloseTo(0.75)
+    // 本期先要、等它算好；往期从近到远要，没算好先回「还在算」，不挡本期
     expect(statistics.getRangeRecords.mock.calls).toEqual([
-      ['2026-09-20', '2026-10-20'],
-      ['2026-10-20', '2026-11-20'],
-      ['2026-11-20', '2026-12-19'],
+      ['2026-11-20', '2026-12-19', { wait: true }],
+      ['2026-10-20', '2026-11-20', { wait: false }],
+      ['2026-09-20', '2026-10-20', { wait: false }],
     ])
+  })
+
+  it('往期还没算好：本期倍数照出，没算好的那几期标「还在算」、不给数', async () => {
+    const cycles = [
+      { id: 'c1', start: '2026-09-20', end: '2026-10-20', price: 20 },
+      { id: 'c2', start: '2026-10-20', end: '2026-11-20', price: 20 },
+      { id: 'c3', start: '2026-11-20', end: '2026-12-20', price: 20 },
+    ]
+    const ready = makeStats([rec('2026-10-20', 'claude-sonnet-5-5', 20_000_000), rec('2026-11-20', 'claude-sonnet-5-5', 30_000_000)])
+    const statistics = {
+      getRangeRecords: vi.fn(async (start, end, options) =>
+        start === '2026-09-20' && options?.wait === false
+          ? { records: [], pending: true, failedSources: [], failedReasons: {}, legacyDays: [], presentSources: [] }
+          : ready.getRangeRecords(start, end)),
+    }
+    const history = createPlanHistory({ ledger: makeLedger(planOf('claude', cycles)), catalog, statistics, pricingFn: () => pricing, nowFn })
+    const [c1, c2, c3] = (await history('claude')).cycles
+    expect(c1).toMatchObject({ id: 'c1', pending: true, valueUSD: null, multiplier: null, breakevenDay: null })
+    expect(c2).toMatchObject({ id: 'c2', valueUSD: 20 })
+    expect(c2.pending).toBeUndefined()
+    expect(c3).toMatchObject({ id: 'c3', current: true, valueUSD: 30, multiplier: 1.5 })
   })
 
   it('P-01 人民币套餐按 exchangeRate 折美元后算倍数和回本天', async () => {
@@ -315,7 +337,7 @@ describe('订阅往期（接口 C）', () => {
     const [cycle] = (await history('claude')).cycles
     expect(cycle.end).toBe('2027-01-05')
     expect(cycle.valueUSD).toBe(10)
-    expect(statistics.getRangeRecords).toHaveBeenCalledWith('2026-12-05', '2026-12-21')
+    expect(statistics.getRangeRecords).toHaveBeenCalledWith('2026-12-05', '2026-12-21', { wait: true })
   })
 
 })

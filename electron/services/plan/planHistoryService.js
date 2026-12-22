@@ -3,6 +3,7 @@
  * - 期列表来自账本每期 start/end/price/estimated；返回的 end 是账本里的真实结束日，只在内部取统计、逐日累加时把本期截到明天（算到今天）。
  * - 每期按北京日期分组，逐日用 aggregatePlanCosts 算折合后累加；全缺价算不出。
  * - 来源失败照算倍数；旧总数日子分不出归属时本期/往期标 unverifiable 并置空。
+ * - 本期等它算好；往期没算好的先标 pending，后台从近到远补，补好一段通知页面再来问。
  * @module services/plan/planHistoryService
  */
 const { beijingDate } = require('./planCycleService')
@@ -75,15 +76,26 @@ function createPlanHistory({ ledger, catalog, statistics, pricingFn = getEffecti
     const tomorrow = addDay(today)
     const ordered = [...cycles].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))
     const relevant = sourcesOfPlan(plan, SOURCE_IDS)
+    const isCurrent = (index) => index === ordered.length - 1
+    // 对外返回账本里这一期真实的结束日；内部取统计和逐日累加才截到明天（算到今天）
+    const clipEndOf = (index) => (isCurrent(index) && ordered[index].end > tomorrow ? tomorrow : ordered[index].end)
+    // 本期先要；往期从近的要起，后台也就先补近的
+    const ranges = []
+    for (let index = ordered.length - 1; index >= 0; index--) {
+      const { start } = ordered[index]
+      const clipEnd = clipEndOf(index)
+      ranges[index] =
+        clipEnd > start
+          ? await statistics.getRangeRecords(start, clipEnd, { wait: isCurrent(index) })
+          : { records: [], failedSources: [], legacyDays: [] }
+    }
     const result = []
     for (let index = 0; index < ordered.length; index++) {
       const cycle = ordered[index]
-      const current = index === ordered.length - 1
-      // 对外返回账本里这一期真实的结束日；内部取统计和逐日累加才截到明天（算到今天）
+      const current = isCurrent(index)
       const end = cycle.end
-      const clipEnd = current && cycle.end > tomorrow ? tomorrow : cycle.end
-      const range =
-        clipEnd > cycle.start ? await statistics.getRangeRecords(cycle.start, clipEnd) : { records: [], failedSources: [], legacyDays: [] }
+      const clipEnd = clipEndOf(index)
+      const range = ranges[index]
       const routed = routeRecords(range?.records || [], catalogSnapshot.plans || [], catalogSnapshot.payg).byPlan.get(planId) || []
       const byDay = new Map()
       for (const record of routed) {

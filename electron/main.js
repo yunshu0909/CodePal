@@ -46,11 +46,12 @@ const { registerUsageAggregationHandlers } = require('./handlers/registerUsageAg
 const { setDshIsolatedRunner } = require('./services/usageLogScanService')
 const { createDshWorkerRunner } = require('./services/dshUsageWorkerClient')
 const { createSharedUsageStatistics, setUsageScanIsolatedRunner } = require('./services/sharedUsageStatistics')
-const { createUsageScanWorkerRunner } = require('./services/usageScanWorkerClient')
+const { createUsageScanWorkerPool } = require('./services/usageScanWorkerPool')
 const { registerPricingRegistryHandlers } = require('./handlers/registerPricingRegistryHandlers')
 const { registerPlanHandlers, isReservedPlanKey } = require('./ipc/registerPlanHandlers')
 const { createPlanStoreService } = require('./services/plan/planStoreService')
 const { createPlanDailySummaryService, createPlanEarliest } = require('./services/plan/planDailySummaryService')
+const { createQuickEarliest } = require('./services/plan/planQuickEarliest')
 const { createUsageStatisticsScheduler } = require('./services/usageStatisticsScheduler')
 const { configureSharedStatistics } = require('./services/dailySummaryService')
 const { createPlanUsageQuery, createUnassignedQuery, getEffectivePricing } = require('./services/plan/planUsageService')
@@ -86,7 +87,10 @@ const planCatalog = createPlanCatalogService({
   hasCyclesFn: (id) => Boolean(store.get('planLedgerV1')?.plans?.[id]?.cycles?.length),
 })
 const planDaily = createPlanDailySummaryService({ statistics: usageStatistics, catalog: planCatalog })
-const planEarliestFn = createPlanEarliest({ statistics: usageStatistics, catalog: planCatalog })
+// 第一次要翻完全部历史才知道：页面先用上次知道的，算出来不一样再叫它重读
+const planEarliestFn = createQuickEarliest(createPlanEarliest({ statistics: usageStatistics, catalog: planCatalog }), {
+  onLate: () => notifyUsageChanged(usageStatistics.snapshot()),
+})
 const planPriceOverrides = createPlanPriceOverrideService({ store })
 const planPricing = () => getEffectivePricing(undefined, undefined, planPriceOverrides.list())
 const planService = {
@@ -112,7 +116,7 @@ const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistic
   const preheatCycles=[] // 每张卡账本里的全部周期：只供启动预热读缓存快照
   for(const {id} of planCatalog.list().plans){
     try{
-      const result=await planLedger.readLedger(id)
+      const result=await planLedger.readStored(id)
       const all=Array.isArray(result.plan?.cycles)?result.plan.cycles:[]
       for(const cycle of all)if(cycle?.start&&cycle?.end)preheatCycles.push(cycle)
       const latest=all.at(-1)
@@ -121,9 +125,17 @@ const usageScheduler = createUsageStatisticsScheduler({statistics:usageStatistic
   }
   return {cycles,preheatCycles}
 },onError:()=>console.warn('[usage-statistics] background update failed')})
-usageStatistics.subscribe(snapshot=>{
-  for(const window of BrowserWindow.getAllWindows()){if(!window.isDestroyed()){try{window.webContents.send('usage-statistics:changed',snapshot)}catch{/* Window may close during a batch. */}}}
-})
+function notifyUsageChanged(snapshot) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    try {
+      window.webContents.send('usage-statistics:changed', snapshot)
+    } catch {
+      // Window may close during a batch.
+    }
+  }
+}
+usageStatistics.subscribe(notifyUsageChanged)
 
 // 防止 EPIPE 错误导致崩溃（开发环境管道断开时）
 process.stdout.on('error', (err) => {
@@ -324,7 +336,8 @@ setDshIsolatedRunner(dshRunner)
 
 // Claude / Codex / agy / ZCode / Kimi / MiniMax 与 CodePal 后台日志扫描放到独立进程：
 // 主进程不再被大文件同步解析卡住；子进程失败/超时/崩溃会 reject，由统计层记成该来源该天 failed。
-const usageScanRunner = createUsageScanWorkerRunner({ homeDir: os.homedir() })
+// Claude 和 Codex 的会话最多，各用一个子进程，其余来源共用一个。
+const usageScanRunner = createUsageScanWorkerPool({ homeDir: os.homedir() })
 setUsageScanIsolatedRunner(usageScanRunner)
 
 registerUsageAggregationHandlers({

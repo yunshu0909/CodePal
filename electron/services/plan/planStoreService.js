@@ -183,6 +183,8 @@ function createPlanStoreService({
   }
   return {
     readLedger,
+    // 只读账本里已有的周期（到期的照样续上），不找最早日：应用启动时用，不能为补历史等着
+    readStored: id => publish(id, reconcilePlan),
     read: id => withMetadata(id, readLedger(id)),
     save: async (id, draft, operationId, options) => {
       const renewalOnly = draft && Object.keys(draft).length === 1 && typeof draft.autoRenew === 'boolean';
