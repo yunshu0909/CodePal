@@ -112,7 +112,7 @@ export default function UsageMonitorPage({ isActive = true }) {
               onSelect={selectDay}
               onMonthChange={setMonth}
             />
-            {!loading && <MonthMix summary={summary} />}
+            {!loading && <MonthMix summary={summary} month={month} today={today} />}
           </div>
         )}
       </div>

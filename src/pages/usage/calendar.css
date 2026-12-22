@@ -22,10 +22,10 @@
 .uc-page .uc-errline {font-size:12px;line-height:16px;color:var(--red-fg);overflow-wrap:anywhere}
 .uc-page .uc-failbox .btn {flex:none}
 
-/* 通用条形行：名称 120 / 条 / 数值 64；本月构成再加一列 56 */
+/* 通用条形行：名称 120 / 条 / 数值 64；本月构成再加一列 78 */
 .uc-page .uc-mrow {display:grid;align-items:center;gap:10px;height:22px;min-width:0;font-size:12px}
 .uc-page .uc-today-row {grid-template-columns:120px minmax(0,1fr) 64px}
-.uc-page .uc-mrow--mix {grid-template-columns:120px minmax(0,1fr) 56px 64px}
+.uc-page .uc-mrow--mix {grid-template-columns:120px minmax(0,1fr) 56px 78px}
 .uc-page .uc-mrow-name {position:relative;min-width:0;padding-left:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .uc-page .uc-mrow-name::before {content:"";position:absolute;left:0;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--mc,var(--fg-3))}
 .uc-page .uc-mrow-bar {display:block;height:5px;border-radius:3px;background:var(--track);overflow:hidden}

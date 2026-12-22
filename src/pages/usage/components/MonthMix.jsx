@@ -1,19 +1,24 @@
 /** Month composition card with tool/model switch and explicit missing-price rows. @module pages/usage/components/MonthMix */
 import { useState } from 'react'
 import SegmentedControl from '../../../components/SegmentedControl/SegmentedControl'
-import { formatToken } from '../calendarUtils'
+import { formatToken, getMonthDays } from '../calendarUtils'
 import { modelMixRows, toolMixRows } from '../usageView'
 
-/** @param {{summary: object}} props @returns {JSX.Element} */
-export default function MonthMix({ summary }) {
+/** @param {{summary: object, month: string, today: string}} props @returns {JSX.Element} */
+export default function MonthMix({ summary, month, today }) {
   const [mode, setMode] = useState('tool')
   const rows = mode === 'tool' ? toolMixRows(summary) : modelMixRows(summary)
+  const monthPart = month.slice(5)
+  const rangeText = month < today.slice(0, 7) ? `${monthPart}.01–${monthPart}.${getMonthDays(month)}` : `${monthPart}.01 起`
   const maxTotal = rows.reduce((max, row) => (row.other ? max : Math.max(max, row.total)), 0)
 
   return (
     <section className="uc-card np-card uc-mix" data-testid="month-mix" aria-label="本月构成">
       <div className="uc-card-hd">
-        <b className="uc-card-title">本月构成</b>
+        <b className="uc-card-title">
+          本月构成
+          <span className="uc-daydate">{rangeText}</span>
+        </b>
         <SegmentedControl
           ariaLabel="本月构成看工具还是看模型"
           value={mode}

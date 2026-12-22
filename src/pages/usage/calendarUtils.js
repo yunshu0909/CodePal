@@ -54,3 +54,7 @@ export function getSourceRows(sources = {}) {
     .map(([id, total]) => ({ name: SOURCE_NAMES[id] || id, total: Number(total) }))
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
 }
+/** @param {string} amount 已格式化的金额 @returns {string} 按官方单价一点点买大概值多少，不是扣了多少 */
+export function worthText(amount) {
+  return `按官方价约值 ${amount}`
+}

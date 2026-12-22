@@ -2,9 +2,11 @@
  * 订阅管理页的显示契约（3.0.1 D4，P-01～P-10）。
  * - 倍数一位小数，≥100 取整；金额一律美元显示，人民币套餐按这期汇率折美元。
  * - 一张卡多个状态只显示一个标签：读不出 ＞ 没填订阅费 ＞ 缺价 ＞ 快到期。
- * - 折合价是算出来的，只写「折合约」，不写花了 / 省了。
+ * - 折合价是算出来的，只写「按官方价约值」，不写花了 / 省了。
+ * - 倍数旁边一直写着这期从哪天到哪天；没回本时写清是第几天，刚开始和不划算不会看混。
  * @module pages/plan/planPresentation
  */
+import { worthText } from '../usage/calendarUtils'
 import { providerLabel, sourceLabel } from './channels'
 
 const DAYS = 86400000
@@ -81,6 +83,11 @@ export function monthDay(date) {
 /** @param {string} start @param {string} end @returns {string} MM.DD–MM.DD */
 export function formatRange(start, end) {
   return `${monthDay(start)}–${monthDay(end)}`
+}
+/** @param {string} start 扣费那天 @param {string} today @returns {string} 头 7 天写「才第 N 天」，以后写「第 N 天」；扣费那天是第 1 天 */
+export function dayOfCycleText(start, today) {
+  const nth = Math.max(1, daysBetween(start, today) + 1)
+  return `${nth <= 7 ? '才' : ''}第 ${nth} 天`
 }
 /** @param {number} day @returns {string} 1 月 / 12 月 */
 export function monthNumber(day) {
@@ -216,8 +223,8 @@ export function describeNoFeeHint({ plan, metadata, today, tokens, cost, formatT
   const period = noFeePeriod(plan, metadata, today)
   const tok = formatToken(tokens || 0)
   const amount = formatUsdAmount(cost)
-  if (period.withDay) return `填了以后显示这一期值回几倍。本期 ${monthDay(period.start)} 起已用 ${tok}，折合约 ${amount}`
-  return `填了以后显示这一期值回几倍。本月已用 ${tok}，折合约 ${amount}；填了扣费日再按本期算`
+  if (period.withDay) return `填了以后显示这一期值回几倍。本期 ${monthDay(period.start)} 起已用 ${tok}，${worthText(amount)}`
+  return `填了以后显示这一期值回几倍。本月 ${monthDay(period.start)} 起已用 ${tok}，${worthText(amount)}；填了扣费日再按本期算`
 }
 /**
  * 往期还没算完时写明在算哪期、还剩几期。后台从近到远补，正在算的就是没算好的里最近的那期。
@@ -280,7 +287,7 @@ export function buildPlanView({ plan, cycles, searching = false, selectedIndex =
     multiplierText: selectedPending ? '' : selected ? formatMultiplier(selected.multiplier) : '—',
     heroPrefix: partialMissing ? '至少 ' : '',
     breaker: null,
-    feeText: selected && !selectedPending ? `折合约 ${formatUsdAmount(selected.valueUSD)} / 订阅费 ${feeDisplay}${selected.estimated ? '（估）' : ''}` : '',
+    feeText: selected && !selectedPending ? `${worthText(formatUsdAmount(selected.valueUSD))} / 订阅费 ${feeDisplay}${selected.estimated ? '（估）' : ''}` : '',
     missingText: selected && selected.missingModels.length ? `${selected.missingModels.join('、')} 没有 API 价` : '',
     failLines: selectedFail
       ? (selected.failedSources.length
@@ -294,9 +301,9 @@ export function buildPlanView({ plan, cycles, searching = false, selectedIndex =
   }
   if (selected && !selectedFail && !fullMissing && !selectedPending) {
     if (selected.breakevenDay !== null) {
-      result.breaker = { tone: 'green', text: `第 ${selected.breakevenDay} 天${isCurrent ? '就' : ''}回本` }
+      result.breaker = { tone: 'green', text: `扣费后第 ${selected.breakevenDay} 天回本` }
     } else if (shortfall !== null && shortfall > 0) {
-      result.breaker = { tone: 'orange', text: isCurrent ? `还差 ${formatUsdAmount(shortfall)} 回本` : '那期没回本' }
+      result.breaker = { tone: 'orange', text: isCurrent ? `${dayOfCycleText(selected.start, today)}，还差 ${formatUsdAmount(shortfall)} 回本` : '那期没回本' }
     }
   }
   return result

@@ -43,13 +43,13 @@ afterEach(() => {
   delete window.electronAPI
   vi.useRealTimers()
 })
-it('今天卡与本月合计按同一口径写折合约，金额统一取设计格式', async () => {
+it('今天卡与本月合计按同一口径写「按官方价约值」，金额统一取设计格式', async () => {
   render(<UsageMonitorPage isActive />)
   await screen.findByTestId('today-total')
   // Claude Opus 5.5：1M × $4 + 0.1M × $20 = $6
-  expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $6')
-  expect(screen.getByTestId('month-total')).toHaveTextContent('本月 1M · 折合约 $6')
-  expect(screen.getByTestId('month-mix')).toHaveTextContent('约 $6')
+  expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $6')
+  expect(screen.getByTestId('month-total')).toHaveTextContent('本月 1M · 按官方价约值 $6')
+  expect(screen.getByTestId('month-mix')).toHaveTextContent('约值 $6')
 })
 it('本月构成切到按模型，列出模型名和折合金额', async () => {
   render(<UsageMonitorPage isActive />)
@@ -58,7 +58,7 @@ it('本月构成切到按模型，列出模型名和折合金额', async () => {
   expect(mix).toHaveTextContent('Claude Code')
   fireEvent.click(screen.getByRole('radio', { name: '按模型' }))
   expect(screen.getByTestId('month-mix')).toHaveTextContent('Claude Opus 5.5')
-  expect(screen.getByTitle('Claude Opus 5.5').closest('.uc-mrow')).toHaveTextContent('约 $6')
+  expect(screen.getByTitle('Claude Opus 5.5').closest('.uc-mrow')).toHaveTextContent('约值 $6')
 })
 it('调价前的日子按当时价格算（和订阅页同一口径，Astra 1-9）', async () => {
   const { calculateCosts } = await import('../src/store/costCalculator')

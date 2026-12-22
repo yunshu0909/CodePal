@@ -49,7 +49,7 @@ it('旧主进程没有 planHistory：用 queryPlan 的本期用量和账本价�
   render(<PlanManagementPage />)
   const card = (await screen.findAllByTestId('plan-card'))[0]
   await waitFor(() => expect(card.querySelector('.plan-hero').textContent).toBe(formatMultiplier(40 / 20)))
-  expect(within(card).getByText('折合约 $40 / 订阅费 $20')).toBeVisible()
+  expect(within(card).getByText('按官方价约值 $40 / 订阅费 $20')).toBeVisible()
 })
 
 it('到期没勾自动续费：显示续了一期 / 不续了，点了走 actPlan', async () => {

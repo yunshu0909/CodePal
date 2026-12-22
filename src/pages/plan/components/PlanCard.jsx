@@ -159,14 +159,16 @@ export default function PlanCard({
     </div>
   )
 
-  const backNav = !view.isCurrent ? (
+  const periodNav = (
     <>
-      <span className="plan-when">{view.rangeText}</span>
-      <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
-        回到本期
-      </Button>
+      {view.rangeText && <span className="plan-when">{view.rangeText}</span>}
+      {!view.isCurrent && (
+        <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
+          回到本期
+        </Button>
+      )}
     </>
-  ) : null
+  )
 
   return (
     <section
@@ -208,7 +210,7 @@ export default function PlanCard({
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na">—</span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-errline plan-errline">
                   <span>{view.selectedFail ? view.failLines[0] : monthFailLine}</span>
@@ -222,7 +224,7 @@ export default function PlanCard({
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na plan-pending-hero">统计中</span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-sub plan-sub plan-pending-sub">这期还在统计，稍后自动更新</div>
               </>
@@ -241,7 +243,7 @@ export default function PlanCard({
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na">—</span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-sub plan-sub plan-missing-sub">算不出这期的比例</div>
                 <div className="np-hero-hint plan-hero-hint">
@@ -255,7 +257,7 @@ export default function PlanCard({
                   <span className={`np-hero-num plan-hero${selected?.multiplier === null || selected?.multiplier === undefined ? ' na' : ''}${view.expired ? ' plan-dead' : ''}`}>
                     {`${view.heroPrefix}${view.multiplierText}`}
                   </span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-sub plan-sub">
                   {view.expired ? (

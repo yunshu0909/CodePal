@@ -285,7 +285,7 @@ export function toolMixRows(summary) {
     total: row.total,
     missing: row.missing,
     styleColor: row.color,
-    costText: row.missing && row.hasCost ? '缺价' : row.hasCost ? `约 ${formatUsd(row.cost)}` : '—',
+    costText: row.missing && row.hasCost ? '缺价' : row.hasCost ? `约值 ${formatUsd(row.cost)}` : '—',
   }))
 }
 
@@ -300,7 +300,7 @@ export function modelMixRows(summary) {
     total: row.total,
     missing: row.missing,
     styleColor: MODEL_COLORS[index] || 'var(--fg-3)',
-    costText: row.missing ? '没价格' : row.hasCost ? `约 ${formatUsd(row.cost)}` : '—',
+    costText: row.missing ? '没价格' : row.hasCost ? `约值 ${formatUsd(row.cost)}` : '—',
   }))
   if (rest.length) {
     const tokens = rest.reduce((sum, row) => sum + row.total, 0)
@@ -312,7 +312,7 @@ export function modelMixRows(summary) {
       other: true,
       missing: false,
       styleColor: 'var(--fg-4)',
-      costText: `约 ${formatUsd(restCost)}`,
+      costText: `约值 ${formatUsd(restCost)}`,
     })
   }
   return rows

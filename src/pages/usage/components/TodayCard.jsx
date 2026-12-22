@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Button from '../../../components/Button/Button'
 import PriceFillPopover from './PriceFillPopover'
-import { formatToken } from '../calendarUtils'
+import { formatToken, worthText } from '../calendarUtils'
 import {
   beijingTime,
   dateLabel,
@@ -58,7 +58,7 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, co
   if (failedDay) {
     // 整天读失败时主角写「—」，不把 0 当成没有用量
   } else if (total > 0) {
-    parts.push(`折合约 ${dayCostValue === null ? '—' : formatUsd(dayCostValue)}`)
+    parts.push(worthText(dayCostValue === null ? '—' : formatUsd(dayCostValue)))
   } else {
     parts.push(isToday ? '今天还没有用量' : '这天没有用量')
   }

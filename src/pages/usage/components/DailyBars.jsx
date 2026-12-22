@@ -1,6 +1,6 @@
 /** 31-ish equal day columns with stacked tool bars, month navigation, legend and month totals. @module pages/usage/components/DailyBars */
 import Button from '../../../components/Button/Button'
-import { formatToken, getMonthDays, shiftMonth } from '../calendarUtils'
+import { formatToken, getMonthDays, shiftMonth, worthText } from '../calendarUtils'
 import { dateLabel, daySourceSegments, formatUsd, legendSources, sourceColor, sourceName } from '../usageView'
 
 const AXIS_LABELS = new Set([1, 5, 10, 15, 20, 25, 31])
@@ -107,7 +107,7 @@ export default function DailyBars({ month, today, days, data, loading, progress 
           <span className="uc-sk uc-total-sk np-sk np-sk--pulse" data-testid="month-total-skeleton" aria-hidden="true" />
         ) : (
           <span className="uc-total" data-testid="month-total">
-            本月 <b>{formatToken(summary.total)}</b> · 折合约 <b>{summary.total > 0 && !summary.hasCost ? '—' : formatUsd(summary.cost)}</b>
+            本月 <b>{formatToken(summary.total)}</b> · {worthText('')}<b>{summary.total > 0 && !summary.hasCost ? '—' : formatUsd(summary.cost)}</b>
           </span>
         )}
       </div>
