@@ -16,8 +16,11 @@ import {
   weekdayLabel,
 } from '../usageView'
 
-/** @param {object} props @returns {JSX.Element} */
-export default function TodayCard({ dateKey, today, day, days, data, loading, minRows, onToday, onRetry, onPricingSaved }) {
+/**
+ * @param {object} props loading：这一天还没有数，出骨架；counting：这一天有了、整月还在算，没算到的日子写「还在算」
+ * @returns {JSX.Element}
+ */
+export default function TodayCard({ dateKey, today, day, days, data, loading, counting = false, minRows, onToday, onRetry, onPricingSaved }) {
   const [fillOpen, setFillOpen] = useState(false)
   const closeFill = useCallback(() => setFillOpen(false), [])
   useEffect(() => {
@@ -38,12 +41,14 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, mi
   const failedIds = new Set(failedSources.map((source) => source.id))
   const sourceRows = daySourceRows(day).filter((row) => !failedIds.has(row.id))
   const maxTotal = sourceRows.reduce((max, row) => Math.max(max, row.total), 0)
-  const rowHeight = Math.max(1, loading ? 3 : minRows || 1) * 22
+  const rowHeight = Math.max(1, loading || counting ? 3 : minRows || 1) * 22
 
   const previousKey = shiftDayKey(dateKey, -1)
   const previousDay = (days || {})[previousKey]
   const dayToken = (entry) => (entry?.status === 'failed' ? '—' : formatToken(Number(entry?.total) || 0))
-  const recent = Array.from({ length: 7 }, (_, index) => (days || {})[shiftDayKey(dateKey, index - 7)])
+  const weekBefore = Array.from({ length: 7 }, (_, index) => (days || {})[shiftDayKey(dateKey, index - 7)])
+  const weekCounting = counting && weekBefore.some((entry) => !entry)
+  const recent = weekBefore
     .filter((entry) => entry?.status === 'ready' && (Number(entry.total) || 0) > 0)
   const average7 = recent.length
     ? recent.reduce((sum, entry) => sum + (Number(entry.total) || 0), 0) / recent.length
@@ -57,9 +62,11 @@ export default function TodayCard({ dateKey, today, day, days, data, loading, mi
   } else {
     parts.push(isToday ? '今天还没有用量' : '这天没有用量')
   }
-  if (isToday) {
+  if (isToday && counting && !previousDay) {
+    parts.push('昨天、近 7 天日均还在算')
+  } else if (isToday) {
     parts.push(`昨天 ${dayToken(previousDay)}`)
-    parts.push(`近 7 天日均 ${formatToken(average7)}`)
+    parts.push(weekCounting ? '近 7 天日均还在算' : `近 7 天日均 ${formatToken(average7)}`)
   } else if (previousDay) {
     parts.push(`前一天 ${dayToken(previousDay)}`)
   }

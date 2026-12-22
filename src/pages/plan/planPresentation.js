@@ -220,6 +220,16 @@ export function describeNoFeeHint({ plan, metadata, today, tokens, cost, formatT
   return `填了以后显示这一期值回几倍。本月已用 ${tok}，折合约 ${amount}；填了扣费日再按本期算`
 }
 /**
+ * 往期还没算完时写明在算哪期、还剩几期。后台从近到远补，正在算的就是没算好的里最近的那期。
+ * @param {Array<object>} list 归一后的周期，最后一个是本期 @returns {string} 都算完了为 ''
+ */
+export function pastPendingText(list) {
+  const waiting = list.slice(0, -1).filter((cycle) => cycle.pending)
+  if (!waiting.length) return ''
+  const computing = waiting.at(-1)
+  return `往期还在统计：正在算 ${formatRange(computing.start, computing.end)}，还剩 ${waiting.length} 期`
+}
+/**
  * 卡片视图：状态、标签、选中那期的数字和副行。
  * @param {object} input plan / normalized cycles / selectedIndex / today / metadata / currency / monthUsage
  * @returns {object}
@@ -264,6 +274,7 @@ export function buildPlanView({ plan, cycles, selectedIndex = -1, today, metadat
     hasFee, state, paused, expired, daysLeft, tag, buttonLabel, list, currentIndex, selectedIndex: safeSelected,
     selected, current, isCurrent, selectedFail, fullMissing, partialMissing, fee,
     pending: selectedPending,
+    pastPending: pastPendingText(list),
     rangeText: selected ? formatRange(selected.start, selected.end) : '',
     multiplierText: selectedPending ? '' : selected ? formatMultiplier(selected.multiplier) : '—',
     heroPrefix: partialMissing ? '至少 ' : '',

@@ -1,0 +1,73 @@
+/** 第一次打开订阅页：本期倍数先出，往期写明在算哪期、还剩几期。 @module tests/plan/planFirstOpenUi */
+import React from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
+import PlanManagementPage from '../../src/pages/PlanManagementPage'
+
+afterEach(() => {
+  cleanup()
+  delete window.electronAPI
+})
+
+const cycle = (start, end, extra = {}) => ({
+  id: `${start}:${end}:0`, start, end, price: 100, currency: 'USD', estimated: false, current: false,
+  valueUSD: 500, multiplier: 5, breakevenDay: 3, missingModels: [], failedSources: [], exchangeRate: 6.73, ...extra,
+})
+const computing = { pending: true, valueUSD: null, multiplier: null, breakevenDay: null }
+const PAST = [['2026-09-13', '2026-10-13'], ['2026-10-13', '2026-11-13'], ['2026-11-13', '2026-12-13']]
+const NOW = ['2026-12-13', '2027-01-13']
+
+/** @param {() => Array<object>} historyOf 每次问往期给什么 */
+function openPage(historyOf) {
+  const changed = []
+  const plan = { price: 100, billingDay: 13, autoRenew: true, version: 1, stopped: false, cycles: [{ id: `${NOW[0]}:${NOW[1]}:0`, start: NOW[0], end: NOW[1], price: 100 }] }
+  const api = {
+    listPlanCatalog: vi.fn(async () => ({ success: true, data: { plans: [{ id: 'codex', templateId: 'codex', name: 'ChatGPT Pro', currency: 'USD', routes: [{ source: 'codex', provider: 'openai' }] }], templates: [] } })),
+    readPlan: vi.fn(async () => ({ success: true, data: { plan, today: '2026-12-20', metadata: { type: 'Pro' } } })),
+    queryPlan: vi.fn(async ({ cycleId }) => ({ success: true, data: { version: 1, cycleId, total: 950, models: [], missingCount: 0, exchangeRate: 6.73 } })),
+    planHistory: vi.fn(async ({ planId }) => ({ success: true, data: { planId, cycles: historyOf() } })),
+    queryUnassignedUsage: vi.fn(async () => ({ success: true, data: { unassigned: [], ambiguous: [], failedSources: [], legacyDays: 0, pending: false, exchangeRate: 6.73 } })),
+    aggregateUsageCalendar: vi.fn(async () => ({ success: true, data: { days: {} } })),
+    onUsageStatisticsChanged: (callback) => { changed.push(callback); return () => changed.splice(changed.indexOf(callback), 1) },
+  }
+  window.electronAPI = api
+  return { api, notify: (event) => act(async () => { for (const callback of [...changed]) callback(event) }) }
+}
+const callsOf = (api) => Object.fromEntries(['readPlan', 'queryPlan', 'planHistory', 'queryUnassignedUsage', 'aggregateUsageCalendar'].map((name) => [name, api[name].mock.calls.length]))
+
+it('往期还没算完：本期倍数照出，下面写正在算哪期、还剩几期；补好一段只重取往期；都补完那句话就收起', async () => {
+  let ready = 0
+  const historyOf = () => [
+    ...PAST.map(([start, end], index) => cycle(start, end, PAST.length - index <= ready ? {} : computing)),
+    cycle(NOW[0], NOW[1], { current: true, valueUSD: 950, multiplier: 9.5 }),
+  ]
+  const { api, notify } = openPage(historyOf)
+  render(<PlanManagementPage />)
+  const card = await screen.findByTestId('plan-card')
+  expect(await within(card).findByText('9.5×', { selector: '.plan-hero' })).toBeVisible()
+  expect(within(card).getAllByTestId('plan-past-bar').map((bar) => bar.querySelector('.plan-pv').textContent)).toEqual(['…', '…', '…', '9.5×'])
+  expect(within(card).getByText('往期还在统计：正在算 11.13–12.13，还剩 3 期')).toBeVisible()
+
+  const before = callsOf(api)
+  ready = 1
+  await notify({ kind: 'history', revision: 2 })
+  expect(callsOf(api)).toEqual({ ...before, planHistory: before.planHistory + 1 })
+  expect(within(card).getByText('往期还在统计：正在算 10.13–11.13，还剩 2 期')).toBeVisible()
+
+  ready = 3
+  await notify({ revision: 3 })
+  expect(within(card).queryByText(/往期还在统计/)).toBeNull()
+  expect(within(card).getAllByTestId('plan-past-bar').map((bar) => bar.querySelector('.plan-pv').textContent)).toEqual(['5.0×', '5.0×', '5.0×', '9.5×'])
+  // 真的变了：本期和未归也都重取
+  expect(api.queryPlan.mock.calls.length).toBeGreaterThan(before.queryPlan)
+  expect(api.queryUnassignedUsage.mock.calls.length).toBeGreaterThan(before.queryUnassignedUsage)
+})
+
+it('本期还没算好：灰块下面写明在统计这期用量', async () => {
+  const { api } = openPage(() => [])
+  api.queryPlan.mockImplementation(() => new Promise(() => {}))
+  api.planHistory.mockImplementation(() => new Promise(() => {}))
+  render(<PlanManagementPage />)
+  const card = await screen.findByTestId('plan-card')
+  expect(await within(card).findByText('正在统计这期用量')).toBeVisible()
+})

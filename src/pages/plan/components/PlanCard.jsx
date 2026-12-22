@@ -196,9 +196,7 @@ export default function PlanCard({
           <div className="plan-hero-row">
             <span className="np-sk np-sk--pulse plan-sk-hero" style={{ width: 120, height: 40 }} />
           </div>
-          <div className="np-sub plan-sub">
-            <span className="np-sk np-sk--pulse" style={{ width: 220 }} />
-          </div>
+          <div className="np-sub plan-sub">正在统计这期用量</div>
         </div>
       ) : (
         <>
@@ -310,6 +308,8 @@ export default function PlanCard({
               })}
             </div>
           )}
+
+          {view.pastPending && <div className="plan-note" data-testid="plan-past-pending">{view.pastPending}</div>}
 
           {view.expired && !view.selectedFail && !view.fullMissing && !view.pending && (
             <>

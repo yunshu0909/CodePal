@@ -1,6 +1,6 @@
 /**
  * 按卡取订阅往期（接口 C `window.electronAPI.planHistory({ planId })`）。
- * - 统计变化时由页面传进来的 statsRevision 触发重取。
+ * - 统计变化、后台又补好一段往期时，由页面传进来的 statsRevision 触发重取。
  * - 旧主进程没有 planHistory 时返回 supported=false，卡片用账本 + queryPlan 的兜底显示。
  * @module pages/plan/usePlanHistory
  */
