@@ -40,8 +40,8 @@ describe('calendar strict failure propagation',()=>{
  it('incomplete directory enumeration cannot be persisted as a complete calendar day',async()=>{
   const start=new Date('2026-09-16T00:00:00+08:00')
   const context=createLogScanWindowContext(start,{enumerateFn:async()=>({candidates:[],failed:1})})
-  await expect(context.scanForDay('/test',start,{strictScan:true})).rejects.toThrow('LOG_ENUMERATION_FAILED')
-  expect((await context.scanForDay('/test',start)).files).toEqual([])
+  await expect(context.candidatesForDay('/test',start,{strictScan:true})).rejects.toThrow('LOG_ENUMERATION_FAILED')
+  expect((await context.candidatesForDay('/test',start)).selected).toEqual([])
  })
  it('optional quality marker survives normalization without changing schema6 or legacy defaults',()=>{
   const raw={version:6,date:'2026-09-15',models:{a:{total:10}},projects:{},summary:{total:10}}

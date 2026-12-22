@@ -12,6 +12,7 @@
 const fs = require('fs/promises')
 const path = require('path')
 const { forEachCodexCandidate, forEachLineWithKey } = require('./usageLineReader')
+const { createFileRecordsRegistry } = require('./usageFileRecords')
 
 /**
  * 提取 Codex 计量证据，不让正文和工具输出滞留或跨 IPC 传输。
@@ -145,7 +146,7 @@ async function enumerateLogCandidates(basePath, startTime, options = {}) {
         try {
           const stat = await fs.stat(fullPath)
           if (stat.mtime < startTime) continue
-          candidates.push({ path: fullPath, mtime: stat.mtime })
+          candidates.push({ path: fullPath, mtime: stat.mtime, mtimeMs: stat.mtimeMs, size: stat.size })
         } catch {
           // 单文件 stat 失败时静默跳过
           failed += 1
@@ -216,7 +217,8 @@ async function readCandidateLines(candidate, options = {}) {
  * 创建「每个查询窗口只枚举一次、每个文件最多解析一次」的扫描上下文
  *
  * 存在意义：区间聚合原本逐日调用 `scanLogFilesInRange`，170 天要做 510 次目录遍历，
- * 同一批文件也被反复解析。本上下文把这两件事各收敛到「每窗口一次」。
+ * 同一批文件也被反复解析。本上下文把目录遍历收敛到「每窗口一次」，把解析收敛到
+ * 「每份文件一次」（fileRecords，扫描子进程里跨窗口共用）。
  *
  * **零行为变化的两个关键点**：
  * 1. 每天的候选集由**同一份枚举结果按天重建**：`mtime >= 当天起点` → 取前 `maxFiles`。
@@ -226,13 +228,13 @@ async function readCandidateLines(candidate, options = {}) {
  *    会把事件错误地计入后一天（旧实现因 mtime 下界本就不含它）。
  *
  * @param {Date} windowStart - 整个查询区间的起点（用于一次性枚举）
- * @returns {{scanForDay: (basePath: string, dayStart: Date, options?: object) => Promise<object>, stats: () => object}}
+ * @param {{enumerateFn?: Function, fileRecords?: object}} [deps] - fileRecords 由扫描子进程传进来时跨窗口共用，不传就只在这个窗口里记
+ * @returns {{candidatesForDay: Function, linesOf: Function, fileRecords: Function, memo: Map, stats: () => object}}
  */
 function createLogScanWindowContext(windowStart, deps = {}) {
   const enumerationCache = new Map()
   const readCache = new Map()
-  // 通用 memo：服务层用它按 (文件, mtime) 缓存「解析后的记录/事件」，
-  // 消掉同一次查询里每天重复 JSON.parse 的 CPU（读取已经只做一次）。
+  // 通用 memo：各来源用它记住「这个窗口里已经列过的目录」这类只需做一次的事
   const memo = new Map()
 
   function optionsKey(options = {}) {
@@ -284,29 +286,38 @@ function createLogScanWindowContext(windowStart, deps = {}) {
     return readCache.get(key)
   }
 
+  /**
+   * 这一天要看哪些文件：`mtime >= 当天起点`，按 mtime 倒序取前 `maxFiles`
+   * @param {string} basePath - 扫描根目录
+   * @param {Date} dayStart - 当天起点
+   * @param {object} [options] - 扫描选项；strictScan 时枚举有失败或文件被截断都抛错
+   * @returns {Promise<{selected: Array<object>, totalMatched: number, truncated: boolean}>}
+   */
+  async function candidatesForDay(basePath, dayStart, options = {}) {
+    const maxFiles = typeof options.maxFiles === 'number' ? options.maxFiles : 5000
+    const { candidates: all, failed } = await enumerate(basePath, options)
+    if (options.strictScan && failed > 0) throw new Error('LOG_ENUMERATION_FAILED')
+    const inDay = all.filter((candidate) => candidate.mtime.getTime() >= dayStart.getTime())
+    const selected = inDay.slice(0, maxFiles)
+    if (options.strictScan && selected.length < inDay.length) throw new Error('LOG_SCAN_TRUNCATED')
+    return { selected, totalMatched: inDay.length, truncated: inDay.length > maxFiles }
+  }
+
+  const fileRecords = deps.fileRecords || createFileRecordsRegistry()
+
   return {
-    async scanForDay(basePath, dayStart, options = {}) {
-      const maxFiles = typeof options.maxFiles === 'number' ? options.maxFiles : 5000
-      const { candidates: all, failed } = await enumerate(basePath, options)
-      if (options.strictScan && failed > 0) throw new Error('LOG_ENUMERATION_FAILED')
-      const inDay = all.filter((candidate) => candidate.mtime.getTime() >= dayStart.getTime())
-      const selected = inDay.slice(0, maxFiles)
-      if (options.strictScan && selected.length < inDay.length) throw new Error('LOG_SCAN_TRUNCATED')
-      const files = []
+    candidatesForDay,
 
-      for (const candidate of selected) {
-        const lines = await readOnce(candidate, options)
-        if (lines === null) continue
-        files.push({ path: candidate.path, lines, mtime: candidate.mtime.toISOString() })
-      }
+    /**
+     * 一份选中的文件的用量行；同一窗口只读一次，读失败的下次再读
+     * @param {object} candidate - candidatesForDay 给的文件
+     * @param {object} [options] - 扫描选项；strictScan 时读失败抛错，否则给 null
+     * @returns {Promise<string[]|null>}
+     */
+    linesOf: (candidate, options = {}) => readOnce(candidate, options),
 
-      return {
-        files,
-        totalMatched: inDay.length,
-        scannedCount: selected.length,
-        truncated: inDay.length > maxFiles
-      }
-    },
+    /** @param {string} kind - 来源 @returns {object} 这个来源「每份文件只读一遍」的记录 */
+    fileRecords: (kind) => fileRecords.of(kind),
 
     memo,
 

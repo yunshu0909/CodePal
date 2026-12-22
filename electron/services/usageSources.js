@@ -27,7 +27,11 @@ function createExtraSourceAdapters({ homeDir = os.homedir(), env, platform } = {
   const deps = { homeDir, env: effectiveEnv({ homeDir, env }), platform }
   const make = (status, scan, earliest) => ({
     status: () => status(deps),
-    scan: (start, end, options = {}) => scan(start, end, { ...deps, strictScan: options.strictScan === true }),
+    scan: (start, end, options = {}) => scan(start, end, {
+      ...deps,
+      strictScan: options.strictScan === true,
+      ...(options.windowContext ? { windowContext: options.windowContext } : {}),
+    }),
     earliest: () => earliest({ ...deps, strictScan: true }),
   })
   return {
@@ -40,6 +44,7 @@ function createExtraSourceAdapters({ homeDir = os.homedir(), env, platform } = {
       scan: (start, end, options = {}) => scanCrewdeckDshLogs(start, end, {
         ...deps,
         strictScan: options.strictScan === true,
+        ...(options.windowContext ? { windowContext: options.windowContext } : {}),
       }),
       earliest: () => findEarliestCrewdeckDshDate({ ...deps, strictScan: true }),
     },

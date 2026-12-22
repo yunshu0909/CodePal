@@ -8,6 +8,7 @@
  */
 const path = require('path')
 const os = require('os')
+const { forEachLineWithKey } = require('../../usageLineReader')
 const { toBeijingDateKey, toSafeInt } = require('./common')
 
 const AGY_MODEL_SUFFIX_REGEX = /-(?:low|medium|high|xhigh|max)$/i
@@ -192,64 +193,70 @@ async function listAgyTranscriptFiles(deps, options = {}) {
   return files
 }
 
+/** 用量行都有这个键；正文里的同名文字前后是 \\"，对不上 */
+const USAGE_KEY = Buffer.from('"input_tokens"')
+
 /**
- * 收集 agy 文件里的用量条目；同一文件同一 step_index 保留最后一条。
+ * 读出一份 transcript 的全部用量；同一 step_index 保留最后一条。
+ * @param {object} deps - 依赖注入（给了 fsPromises 就整份读，测试用）
+ * @param {{path: string, sessionId: string}} file - 文件
+ * @returns {Promise<Array<{at: number, entry: object}>>}
+ */
+async function readAgyFile(deps, file) {
+  const latestByStep = new Map()
+  const keep = (line) => {
+    const parsed = parseAgyLine(line)
+    if (parsed) latestByStep.set(parsed.stepIndex, parsed)
+  }
+  if (deps.fsPromises) for (const line of String(await deps.fsPromises.readFile(file.path, 'utf-8')).split(/\r?\n/)) keep(line)
+  else await forEachLineWithKey(file.path, USAGE_KEY, keep)
+  return Array.from(latestByStep.values(), (parsed) => ({
+    at: parsed.date.getTime(),
+    entry: { ...parsed, sessionId: file.sessionId },
+  }))
+}
+
+/**
+ * 这个窗口里的文件清单：同一个窗口只列一次目录，列失败的不记
  * @param {object} deps - 依赖注入
- * @param {{strict?: boolean, startMs?: number}} [options] - 选项
+ * @param {{strict?: boolean}} options - 选项
+ * @returns {Promise<Array<object>>}
+ */
+function agyFilesOf(deps, options) {
+  const memo = deps.windowContext?.memo
+  if (!memo) return listAgyTranscriptFiles(deps, options)
+  if (!memo.has('agy:files')) {
+    memo.set('agy:files', listAgyTranscriptFiles(deps, { strict: options.strict }).catch((error) => {
+      memo.delete('agy:files')
+      throw error
+    }))
+  }
+  return memo.get('agy:files')
+}
+
+/**
+ * 收集 agy 文件里落在一段时间的用量条目。
+ * @param {object} deps - 依赖注入；windowContext 在时每份文件只读一遍
+ * @param {{strict?: boolean, startMs?: number, endMs?: number}} [options] - 选项
  * @returns {Promise<Array<{date: Date, model: string, input: number, output: number, cacheRead: number, stepIndex: string, sessionId: string}>>}
  */
-/**
- * 解析结果按「路径 + 修改时间 + 大小」缓存：逐日统计会对同一批文件扫很多天，
- * 文件没变就不再整份重读（本机 400MB+ 记录时单日扫描从 0.6 秒降到几毫秒）。
- */
-const parsedCache = new Map()
-const PARSED_CACHE_MAX = 5000
-
-async function collectAgyEntries(deps, options = {}) {
-  const fs = resolveFs(deps)
-  const files = await listAgyTranscriptFiles(deps, options)
+async function collectAgyEntries(deps, { strict, startMs = -Infinity, endMs = Infinity } = {}) {
+  const records = deps.windowContext?.fileRecords('agy')
   const entries = []
-  const useCache = !deps.fsPromises
-
-  for (const file of files) {
-    const cacheKey = `${file.path}|${file.mtimeMs}|${file.size}`
-    const hit = useCache && file.mtimeMs !== null && file.size !== null ? parsedCache.get(cacheKey) : null
-    if (hit) {
-      for (const entry of hit) entries.push(entry)
-      continue
-    }
-    let content
+  for (const file of await agyFilesOf(deps, { strict, startMs })) {
+    if (file.mtimeMs !== null && file.mtimeMs < startMs) continue
+    let rows
     try {
-      content = await fs.readFile(file.path, 'utf-8')
+      rows = records && file.mtimeMs !== null && file.size !== null
+        ? await records.between(file, startMs, endMs, () => readAgyFile(deps, file))
+        : await readAgyFile(deps, file)
     } catch (error) {
       if (isMissingPathError(error)) continue
-      if (options.strict) throw error
+      if (strict) throw error
       continue
     }
-
-    const lines = String(content).split(/\r?\n/)
-    const latestByStep = new Map()
-    for (const line of lines) {
-      const parsed = parseAgyLine(line)
-      if (!parsed) continue
-      latestByStep.set(parsed.stepIndex, parsed)
-    }
-
-    const fileEntries = []
-    for (const [stepIndex, parsed] of latestByStep) {
-      fileEntries.push({
-        ...parsed,
-        stepIndex,
-        sessionId: file.sessionId,
-      })
-    }
-    if (useCache && file.mtimeMs !== null && file.size !== null) {
-      if (parsedCache.size >= PARSED_CACHE_MAX) parsedCache.clear()
-      parsedCache.set(cacheKey, fileEntries)
-    }
-    for (const entry of fileEntries) entries.push(entry)
+    for (const { at, entry } of rows) if (at >= startMs && at < endMs) entries.push(entry)
   }
-
   return entries
 }
 
@@ -281,14 +288,10 @@ async function scanAgyLogs(start, end, deps = {}) {
 
   const startMs = start.getTime()
   const endMs = end.getTime()
-  const entries = await collectAgyEntries(deps, {
-    strict: deps.strictScan === true,
-    startMs,
-  })
+  const entries = await collectAgyEntries(deps, { strict: deps.strictScan === true, startMs, endMs })
 
   const byMessageId = new Map()
   for (const entry of entries) {
-    if (entry.date.getTime() < startMs || entry.date.getTime() >= endMs) continue
     const record = toAgyRecord(entry)
     byMessageId.set(record.messageId, record)
   }

@@ -8,6 +8,16 @@ const REPLAY_WINDOW_MS = 5000
 const number = value => Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0
 
 /**
+ * 会话 id：文件名末尾的 uuid；同一个会话可能拆成几份文件，累计数要接着算
+ * @param {string} filePath - 日志文件
+ * @returns {string}
+ */
+export function codexSessionIdOf(filePath) {
+  const stem = String(filePath || '').split(/[\\/]/).pop().replace(/\.jsonl$/i, '')
+  return (stem.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1] || stem).toLowerCase()
+}
+
+/**
  * 从完整日志构造逐事件用量记录；不把后续模型追溯应用到旧用量。
  * @param {Array<{path:string,lines:string[]}>} files - 日志文件
  * @param {Date} start - 含边界
@@ -15,11 +25,21 @@ const number = value => Number.isFinite(Number(value)) ? Math.max(0, Math.floor(
  * @returns {Array<object>} 用量记录
  */
 export function collectCodexUsageRecords(files, start, end) {
+  return collectCodexUsageByFile(files, start, end).flat()
+}
+
+/**
+ * 同上，按文件分开给（顺序同传入的文件）
+ * @param {Array<{path:string,lines:string[]}>} files - 日志文件
+ * @param {Date} start - 含边界
+ * @param {Date} end - 不含边界
+ * @returns {Array<Array<object>>}
+ */
+export function collectCodexUsageByFile(files, start, end) {
   const sessions = new Map()
-  const records = []
-  for (const file of files || []) {
-    const stem = String(file.path || '').split(/[\\/]/).pop().replace(/\.jsonl$/i, '')
-    const id = (stem.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1] || stem).toLowerCase()
+  return (files || []).map((file) => {
+    const records = []
+    const id = codexSessionIdOf(file.path)
     const state = sessions.get(id) || { input: 0, output: 0, cache: 0, model: 'codex', project: '未知项目', provider: null, fork: false, firstTime: null }
     sessions.set(id, state)
     // file.events 由窗口上下文缓存（同一文件在同一次查询里只解析一次 JSON）；
@@ -57,6 +77,6 @@ export function collectCodexUsageRecords(files, start, end) {
       if (timestamp < start || timestamp >= end) continue
       if (record.input + record.output + record.cacheRead > 0) records.push(record)
     }
-  }
-  return records
+    return records
+  })
 }

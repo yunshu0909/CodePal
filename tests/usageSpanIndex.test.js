@@ -30,6 +30,17 @@ function writeLog(name, lines, mtime) {
 
 const day = (n) => new Date(Date.UTC(2026, 7, n, 0, 0, 0)) // 2026-08-n 00:00Z
 
+/** 窗口上下文把「选哪些文件」和「读一份」分成了两步；这里照各来源的用法拼起来 */
+async function scanForDay(ctx, basePath, dayStart, options = {}) {
+  const { selected, totalMatched, truncated } = await ctx.candidatesForDay(basePath, dayStart, options)
+  const files = []
+  for (const candidate of selected) {
+    const lines = await ctx.linesOf(candidate, options)
+    if (lines !== null) files.push({ path: candidate.path, lines })
+  }
+  return { files, totalMatched, scannedCount: selected.length, truncated }
+}
+
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-span-'))
 })
@@ -48,7 +59,7 @@ describe('窗口上下文与逐日独立扫描等价', () => {
 
     for (const d of [day(1), day(2), day(3), day(4), day(5), day(6)]) {
       const legacy = await scanLogFilesInRange(dir, d, day(d.getUTCDate() + 1), {})
-      const viaCtx = await ctx.scanForDay(dir, d, {})
+      const viaCtx = await scanForDay(ctx, dir, d, {})
 
       const legacyPaths = legacy.files.map((f) => f.path).sort()
       const ctxPaths = viaCtx.files.map((f) => f.path).sort()
@@ -70,19 +81,19 @@ describe('窗口上下文与逐日独立扫描等价', () => {
 
     // 第 2 天：old(第1天) 低于下界被排除；mid/new 满足 → 取 mtime 最新的 1 个（new）
     const d2Legacy = await scanLogFilesInRange(dir, day(2), day(3), options)
-    const d2Ctx = await ctx.scanForDay(dir, day(2), options)
+    const d2Ctx = await scanForDay(ctx, dir, day(2), options)
     expect(d2Ctx.files.map((f) => f.path).sort()).toEqual(d2Legacy.files.map((f) => f.path).sort())
     expect(d2Ctx.files.map((f) => path.basename(f.path))).toEqual(['new.jsonl'])
     expect(d2Ctx.truncated).toBe(true)
 
     // 第 1 天：三个文件都满足下界 → 截断仍然成立，且与旧实现选中同一个
     const d1Legacy = await scanLogFilesInRange(dir, day(1), day(2), options)
-    const d1Ctx = await ctx.scanForDay(dir, day(1), options)
+    const d1Ctx = await scanForDay(ctx, dir, day(1), options)
     expect(d1Ctx.files.map((f) => f.path).sort()).toEqual(d1Legacy.files.map((f) => f.path).sort())
     expect(d1Ctx.truncated).toBe(true)
 
     // 第 6 天：只有 new 满足下界 → 不再截断
-    const d6Ctx = await ctx.scanForDay(dir, day(6), options)
+    const d6Ctx = await scanForDay(ctx, dir, day(6), options)
     expect(d6Ctx.files.map((f) => path.basename(f.path))).toEqual(['new.jsonl'])
     expect(d6Ctx.truncated).toBe(false)
   })
@@ -97,12 +108,12 @@ describe('跨日候选资格（方案门 Astra SOL-003）', () => {
     const ctx = createLogScanWindowContext(day(1))
 
     // 第 1 天：文件被选中，能读到那条记录
-    const d1 = await ctx.scanForDay(dir, day(1), {})
+    const d1 = await scanForDay(ctx, dir, day(1), {})
     expect(d1.files.map((f) => path.basename(f.path))).toEqual(['carry.jsonl'])
 
     // 第 2 天：mtime 下界把该文件排除 → 不产出任何文件
     // 若实现改成「按事件时间落桶」，这里就会错误地把第 2 天的事件算进第 2 天
-    const d2 = await ctx.scanForDay(dir, day(2), {})
+    const d2 = await scanForDay(ctx, dir, day(2), {})
     expect(d2.files).toEqual([])
 
     // 与旧实现口径一致（旧实现在第 2 天同样不含它）
@@ -128,11 +139,11 @@ describe('枚举失败不跨天记忆（CODE-001 回归）', () => {
     const ctx = createLogScanWindowContext(day(1), { enumerateFn })
 
     // 第 1 天：候选集不完整，读不到文件
-    const d1 = await ctx.scanForDay(dir, day(1), {})
+    const d1 = await scanForDay(ctx, dir, day(1), {})
     expect(d1.files).toEqual([])
 
     // 第 2 天：因为上次枚举带失败，必须重新枚举 → 发现已恢复的文件
-    const d2 = await ctx.scanForDay(dir, day(2), {})
+    const d2 = await scanForDay(ctx, dir, day(2), {})
     expect(d2.files.map((f) => path.basename(f.path))).toEqual(['recovered.jsonl'])
     expect(calls).toBe(2)
   })
@@ -149,7 +160,7 @@ describe('枚举失败不跨天记忆（CODE-001 回归）', () => {
     }
 
     const ctx = createLogScanWindowContext(day(1), { enumerateFn })
-    for (const d of [day(1), day(2), day(3)]) await ctx.scanForDay(dir, d, {})
+    for (const d of [day(1), day(2), day(3)]) await scanForDay(ctx, dir, d, {})
     expect(calls).toBe(1)
   })
 })
@@ -161,7 +172,7 @@ describe('每窗口只枚举一次、每文件只解析一次', () => {
 
     const ctx = createLogScanWindowContext(day(1))
     for (const d of [day(1), day(3), day(9)]) {
-      const result = await ctx.scanForDay(dir, d, {})
+      const result = await scanForDay(ctx, dir, d, {})
       expect(result.files.map((f) => path.basename(f.path))).toEqual(['shared.jsonl'])
     }
 
@@ -179,12 +190,12 @@ describe('每窗口只枚举一次、每文件只解析一次', () => {
     const ctx = createLogScanWindowContext(day(1))
 
     // 第 1 天：坏文件被跳过
-    const d1 = await ctx.scanForDay(dir, day(1), {})
+    const d1 = await scanForDay(ctx, dir, day(1), {})
     expect(d1.files.map((f) => path.basename(f.path))).toEqual(['ok.jsonl'])
 
     // 恢复可读后，**同一个窗口上下文**在第 2 天必须重新尝试并读到它
     fs.chmodSync(broken, 0o644)
-    const d2 = await ctx.scanForDay(dir, day(2), {})
+    const d2 = await scanForDay(ctx, dir, day(2), {})
     expect(d2.files.map((f) => path.basename(f.path)).sort()).toEqual(['broken.jsonl', 'ok.jsonl'])
 
     // 成功结果才跨天复用：此时缓存里是 ok + broken 两条成功记录
