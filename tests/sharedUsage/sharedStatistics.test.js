@@ -39,7 +39,7 @@ it('S03 closed days persist across instances and only missing dates are reconstr
   await again.ensureRange('2026-09-14','2026-09-17');expect(d.scanFn).toHaveBeenCalledTimes(3)
 })
 it('S05 midnight closes yesterday through 24:00 before starting the live day',async()=>{
-  const d=fixture({scanFn:vi.fn(async(id,start,end)=>[record('gpt-6-astra',end.getTime()>=Date.parse('2026-09-17T16:00Z')?99:1,new Date(end.getTime()-1).toISOString())])})
+  const d=fixture({scanFn:vi.fn(async(id,start,end)=>[{...record('gpt-6-astra',end.getTime()>=Date.parse('2026-09-17T16:00Z')?99:1,new Date(end.getTime()-1).toISOString()),messageId:'m1'}])})
   d.setNow('2026-09-17T15:55Z');await d.service.tick();d.scanFn.mockClear()
   d.setNow('2026-09-17T16:05Z');await d.service.tick()
   expect(d.scanFn).toHaveBeenCalledTimes(6)

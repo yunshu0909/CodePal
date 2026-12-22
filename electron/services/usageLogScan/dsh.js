@@ -301,6 +301,12 @@ function* iterateDshLines(buffer, deps = {}) {
 /** 一份文件的全部时段 */
 const EVER = [new Date(-8.64e15), new Date(8.64e15)]
 
+/** 看末尾（同 usageFileWriting 的 jsonlEnd）：最后一帧只写了一半算没写完；时间在压缩里，只看得到读出来的那几条 */
+const zstdEnd = (filePath) => ({
+  cut: requireZstdModuleSync().splitZstdFrames(require('fs').readFileSync(filePath)).torn,
+  until: -Infinity,
+})
+
 /**
  * 一份会话日志在 [start, end) 的用量；有窗口上下文时整份只读一遍，之后按天取
  * @param {object} item - listDshSessionLogs 给的文件
@@ -320,7 +326,7 @@ async function recordsOfDshFile(item, start, end, collectFn, deps) {
   }
   if (!deps.windowContext || item.size === undefined) return { found: collect(start, end), read }
   const rows = await deps.windowContext.fileRecords('dsh').between(item, start.getTime(), end.getTime(), () =>
-    collect(...EVER).map((record) => ({ at: record.timestamp.getTime(), record })))
+    collect(...EVER).map((record) => ({ at: record.timestamp.getTime(), record })), { onUnfinished: deps.onUnfinished, endOf: zstdEnd })
   return { found: rows.map((row) => row.record), read }
 }
 
@@ -357,7 +363,7 @@ async function scanDshLogs(start, end, deps = {}) {
     try {
       if (!deps.strictScan) return await dshIsolatedRunner(start, end)
       const inWindow = deps.windowKey ? { windowKey: deps.windowKey, windowStart: deps.windowStart } : {}
-      return await dshIsolatedRunner(start, end, { strictScan: true, ...inWindow })
+      return await dshIsolatedRunner(start, end, { strictScan: true, ...inWindow, onUnfinished: deps.onUnfinished })
     } catch (error) {
       if (deps.strictScan) throw error
       return []

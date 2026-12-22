@@ -6,7 +6,7 @@
  * 即使该进程崩溃，主进程也能存活并降级为「本次没有 DSH 数据」。
  *
  * 协议：父进程 postMessage({ id, start, end, homeDir, windowKey?, windowStart? })；
- * 本进程回 { id, ok: true, records } 或 { id, ok: false, error }。
+ * 本进程回 { id, ok: true, records, unfinished? } 或 { id, ok: false, error }；unfinished 表示有会话还在写。
  * { type: 'releaseWindow', windowKey } 在一次补数结束后释放窗口（见 usageScanWindows）。
  * 时间戳以 ISO 字符串跨进程，由客户端还原为 Date。
  *
@@ -23,6 +23,7 @@ const { createScanWindows } = require('./usageScanWindows')
  * @returns {Promise<{id: number, ok: boolean, records?: Array, error?: string}>} 响应
  */
 async function scanRequest(windows, message) {
+  let unfinished = false
   try {
     const windowContext = windows.contextFor(message)
     const env = { ...(message.env || {}) }
@@ -32,6 +33,9 @@ async function scanRequest(windows, message) {
       env,
       ...(message.platform ? { platform: message.platform } : {}),
       ...(windowContext ? { windowContext } : {}),
+      onUnfinished: () => {
+        unfinished = true
+      },
       ...(message.strictScan ? {strictScan:true} : {}),
       ...(message.strictScan ? {pathExistsFn:async path=>{
         try {await require('fs/promises').access(path);return true}
@@ -43,6 +47,7 @@ async function scanRequest(windows, message) {
       id: message.id,
       ok: true,
       records: records.map((record) => ({ ...record, timestamp: record.timestamp.toISOString() })),
+      ...(unfinished ? { unfinished } : {}),
     }
   } catch (error) {
     return { id: message.id, ok: false, error: error?.message || 'DSH_WORKER_FAILED' }

@@ -127,7 +127,7 @@ async function claudeRowsForDay(windowContext, basePath, start, end, options) {
   for (const file of selected) {
     try {
       const rows = await records.between(file, start.getTime(), end.getTime(), async () =>
-        claudeRows(file.path, await readCandidateLines(file, options)))
+        claudeRows(file.path, await readCandidateLines(file, options)), options)
       if (rows.length) files.push({ path: file.path, rows })
     } catch (error) {
       if (options.strictScan) throw error
@@ -157,7 +157,7 @@ async function scanClaudeLogs(start, end, deps = {}) {
   }
 
   // 审计开关：置 true 时走"整份读文件"的旧路径，仅用于新旧实现对账（不是生产路径）
-  const scanOptions = deps.claudeLegacyWholeFileRead === true ? undefined : { claudeUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}) }
+  const scanOptions = deps.claudeLegacyWholeFileRead === true ? undefined : { claudeUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}), ...(deps.onUnfinished ? { onUnfinished: deps.onUnfinished } : {}) }
   // 有窗口上下文时：每窗口列一次目录、每份文件只读一遍；没有就每次从头扫。两条路取到的逐条相同
   const files = deps.windowContext
     ? await claudeRowsForDay(deps.windowContext, claudeBasePath, start, end, scanOptions || {})

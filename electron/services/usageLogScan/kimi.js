@@ -9,6 +9,7 @@
 const path = require('path')
 const os = require('os')
 const { toBeijingDateKey, toSafeInt } = require('./common')
+const { writtenUntil } = require('../../usageFileWriting')
 
 const KIMI_DEFAULT_MODEL = 'kimi-for-coding'
 const KIMI_WIRE_FILENAME = 'wire.jsonl'
@@ -352,7 +353,7 @@ async function listKimiWireFiles(deps, options = {}) {
 /**
  * 收集 Kimi 文件里的用量条目；同一 messageId 保留最后一条。
  * @param {object} deps - 依赖注入
- * @param {{strict?: boolean, startMs?: number}} [options] - 选项
+ * @param {{strict?: boolean, startMs?: number, endMs?: number}} [options] - 选项
  * @returns {Promise<Array<{record: object, date: Date}>>}
  */
 async function collectKimiEntries(deps, options = {}) {
@@ -361,8 +362,8 @@ async function collectKimiEntries(deps, options = {}) {
   const byMessageId = new Map()
 
   for (const filePath of files) {
+    let stat = null
     if (typeof options.startMs === 'number') {
-      let stat
       try {
         stat = await fs.stat(filePath)
       } catch (error) {
@@ -387,6 +388,12 @@ async function collectKimiEntries(deps, options = {}) {
     for (const entry of entries) {
       byMessageId.set(entry.record.messageId, entry)
     }
+    // 还在写、又还没写到这段时间的末尾：可能没到齐
+    if (
+      deps.onUnfinished && stat
+      && !entries.some((entry) => entry.date.getTime() >= options.endMs)
+      && typeof writtenUntil({ path: filePath, mtimeMs: stat.mtimeMs, size: stat.size }) === 'number'
+    ) deps.onUnfinished()
   }
 
   return Array.from(byMessageId.values())
@@ -408,6 +415,7 @@ async function scanKimiLogs(start, end, deps = {}) {
   const entries = await collectKimiEntries(deps, {
     strict: deps.strictScan === true,
     startMs,
+    endMs,
   })
 
   const result = []

@@ -36,6 +36,8 @@ function claudeHome() {
   put(path.join(root, '.claude/projects/-demo/b.jsonl'), jsonl([claudeRow('b3', 3, at(3))]), at(3))
   return root
 }
+/** 这些文件早就写完了（刚写的会多看一眼末尾，见 unfinishedLogs.test.js） */
+const longAfterWriting = () => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3600000 })
 function countOpens() {
   const opened = new Map()
   const real = fs.openSync
@@ -58,6 +60,7 @@ function fakeChild(reply) {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.useRealTimers()
   setDshIsolatedRunner(null)
 })
 
@@ -66,6 +69,7 @@ describe('Claude / Codex / agy 等的扫描子进程', () => {
     const homeDir = claudeHome()
     const handle = createUsageScanRequestHandler()
     const ask = (n, windowKey, id = n) => handle({ id, source: 'claude', ...day(n), homeDir, env: {}, windowKey, windowStart: day(0).start })
+    longAfterWriting()
     const opened = countOpens()
     const first = await ask(5, 'w1')
     expect(first.records.map((record) => record.input)).toEqual([2])
@@ -81,6 +85,7 @@ describe('Claude / Codex / agy 等的扫描子进程', () => {
     const homeDir = claudeHome()
     const handle = createUsageScanRequestHandler()
     const ask = (n, windowKey) => handle({ id: n, source: 'claude', ...day(n), homeDir, env: {}, windowKey, windowStart: day(0).start })
+    longAfterWriting()
     const opened = countOpens()
     await ask(5, 'history')
     await ask(5, 'tick')

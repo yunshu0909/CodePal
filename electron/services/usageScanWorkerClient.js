@@ -4,8 +4,9 @@
  * 负责：
  * - 懒启动并复用 Electron utilityProcess（跑 usageScanWorker.js）
  * - 请求/响应配对、超时与崩溃兜底
- * - **失败语义与 DSH 不同**：子进程启动失败 / 扫描抛错 / 超时 / 崩溃一律 reject，
- *   由调用方（fillDay）按现有逻辑记成该来源该天 failed，绝不能伪装成空数组或 0
+ * - **失败语义与 DSH 不同**：子进程启动失败 / 扫描抛错 / 超时 / 崩溃一律 reject，绝不能伪装成空数组或 0。
+ *   子进程自己没了、起不来的带 `interrupted`：不是记录读不出，调用方不落盘、下次再算；
+ *   应用退出打断的带 `disposed`；其余由调用方（fillDay）记成该来源该天 failed
  * - 失败后下一次请求自动重启子进程继续扫
  *
  * @module electron/services/usageScanWorkerClient
@@ -102,52 +103,25 @@ function createUsageScanWorkerRunner(options = {}) {
   let nextId = 1
   const pending = new Map()
 
-  /** @returns {Error} 退出态下被打断的请求错误（不伪装成空数组 / 0，且不落盘 failed） */
-  function disposedError() {
-    const error = stableError(WORKER_UNAVAILABLE)
-    error.disposed = true
-    return error
-  }
+  /** @returns {Error} 没扫成，原因不在记录上：应用退出打断的标 disposed，子进程没了的标 interrupted */
+  const unavailable = () => Object.assign(stableError(WORKER_UNAVAILABLE), disposed ? { disposed: true } : { interrupted: true })
 
   /**
-   * 结束所有等待中的请求（失败而不是空数组）
-   * @param {string} code - 稳定错误码
+   * 结束某个子进程实例上的在途请求（超时 / 发消息异常 / 崩溃 / 退出时避免其他请求干等）
+   * @param {object} targetChild - 被放弃的子进程句柄
    * @param {string|null} reason - 告警原因；null 表示正常退出不告警
    */
-  function failAllPending(code, reason) {
-    const dropped = pending.size
-    for (const [, entry] of pending) {
-      clearTimer(entry.timer)
-      const error = stableError(code)
-      if (disposed) error.disposed = true
-      entry.reject(error)
-    }
-    pending.clear()
-
-    if (dropped > 0 && reason) {
-      logger.warn(`Usage scan worker unavailable (${reason}); affected source/day marked failed`)
-    }
-  }
-
-  /**
-   * 结束某个子进程实例上的在途请求（超时 / 发消息异常 / 崩溃时避免其他请求干等）
-   * @param {object} targetChild - 被放弃的子进程句柄
-   * @param {string} code - 稳定错误码
-   * @param {string} [reason] - 告警原因
-   */
-  function failPendingForChild(targetChild, code, reason) {
+  function failPendingForChild(targetChild, reason) {
     let dropped = 0
     for (const [id, entry] of pending) {
       if (entry.child !== targetChild) continue
       pending.delete(id)
       clearTimer(entry.timer)
-      const error = stableError(code)
-      if (disposed) error.disposed = true
-      entry.reject(error)
+      entry.reject(unavailable())
       dropped += 1
     }
     if (dropped > 0 && reason) {
-      logger.warn(`Usage scan worker unavailable (${reason}); affected source/day marked failed`)
+      logger.warn(`Usage scan worker unavailable (${reason}); affected source/day not saved`)
     }
   }
 
@@ -156,7 +130,6 @@ function createUsageScanWorkerRunner(options = {}) {
    * @returns {object} 子进程句柄
    */
   function ensureChild() {
-    if (disposed) throw disposedError()
     if (child) return child
 
     const spawned = forkFn()
@@ -192,7 +165,7 @@ function createUsageScanWorkerRunner(options = {}) {
     spawned.on('exit', () => {
       if (child !== spawned) return
       child = null
-      failPendingForChild(spawned, WORKER_UNAVAILABLE, 'worker exited')
+      failPendingForChild(spawned, 'worker exited')
     })
 
     return child
@@ -207,19 +180,15 @@ function createUsageScanWorkerRunner(options = {}) {
   function send(buildMessage, decode) {
     return new Promise((resolve, reject) => {
       if (disposed) {
-        reject(disposedError())
+        reject(unavailable())
         return
       }
       let requestChild
       try {
         requestChild = ensureChild()
-      } catch (error) {
-        if (error?.disposed) {
-          reject(error)
-          return
-        }
-        logger.warn('Usage scan worker failed to start; affected source/day marked failed')
-        reject(stableError(WORKER_UNAVAILABLE))
+      } catch {
+        logger.warn('Usage scan worker failed to start; affected source/day not saved')
+        reject(unavailable())
         return
       }
 
@@ -237,7 +206,7 @@ function createUsageScanWorkerRunner(options = {}) {
           // 已被回收
         }
         reject(stableError(WORKER_TIMEOUT))
-        failPendingForChild(requestChild, WORKER_UNAVAILABLE, 'worker restarted after timeout')
+        failPendingForChild(requestChild, 'worker restarted after timeout')
       }, timeoutMs)
 
       pending.set(id, { resolve, reject, decode, timer, child: requestChild })
@@ -253,9 +222,9 @@ function createUsageScanWorkerRunner(options = {}) {
         } catch {
           // 已退出
         }
-        failPendingForChild(requestChild, WORKER_UNAVAILABLE, 'worker restarted after postMessage failure')
+        failPendingForChild(requestChild, 'worker restarted after postMessage failure')
         logger.warn('Usage scan worker postMessage failed; restarting worker')
-        reject(stableError(WORKER_UNAVAILABLE))
+        reject(unavailable())
       }
     })
   }
@@ -279,6 +248,7 @@ function createUsageScanWorkerRunner(options = {}) {
    * @param {boolean} [request.strictScan] - 严格扫描
    * @param {string|null} [request.windowKey] - 同一次 fillRange 的窗口标识
    * @param {Date|string|null} [request.windowStart] - 窗口上下文起点
+   * @param {() => void} [request.onUnfinished] - 有记录还在写、这段时间可能没到齐时叫一声
    * @returns {Promise<Array<object>>} 用量记录；任何失败都 reject
    */
   function runUsageScanInWorker(request = {}) {
@@ -293,14 +263,14 @@ function createUsageScanWorkerRunner(options = {}) {
         windowStart: windowStart && !Number.isNaN(windowStart.getTime()) ? windowStart.toISOString() : null,
       }
     }
-    return send(buildMessage, ({ records }) =>
-      Array.isArray(records)
-        ? records.map((record) => ({
-            ...record,
-            timestamp: record?.timestamp instanceof Date ? record.timestamp : new Date(record?.timestamp),
-          }))
-        : undefined
-    )
+    return send(buildMessage, ({ records, unfinished }) => {
+      if (!Array.isArray(records)) return undefined
+      if (unfinished) request.onUnfinished?.()
+      return records.map((record) => ({
+        ...record,
+        timestamp: record?.timestamp instanceof Date ? record.timestamp : new Date(record?.timestamp),
+      }))
+    })
   }
 
   /**
@@ -330,7 +300,7 @@ function createUsageScanWorkerRunner(options = {}) {
     disposed = true
     const current = child
     child = null
-    failAllPending(WORKER_UNAVAILABLE, null)
+    failPendingForChild(current, null)
     if (current) {
       try {
         current.kill()

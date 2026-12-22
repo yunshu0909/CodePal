@@ -28,18 +28,11 @@ const { DAY, dayKey, midnight, validDay, nextDay, previousDay, shiftMonth, month
 const { sourcePath, sourceRootPath, tildePath } = require('./usageSourceRoots')
 const { createStatisticsStorage } = require('./usageStatisticsStorage')
 const { createDayRows } = require('./usageDayRows')
+const { createDayScan, failureReason, stableCode } = require('./usageDayScan')
 const { createHistoryFill } = require('./usageHistoryFill')
 // 旧账（只有总数的旧版日缓存）覆盖的就是这三家；重建判断只比较它们（3.0.0 计划第 10 节第 3 条）
 const SOURCES = ['claude', 'codex', 'dsh'],
   FIELDS = ['input', 'output', 'cacheRead', 'cacheCreate']
-// 失败原因只放行稳定错误码，异常文字一律 UNKNOWN（第 1 轮 1-8）
-const STABLE_CODE = /^[A-Z][A-Z0-9_]{1,31}$/
-const stableCode = (value) => (typeof value === 'string' && STABLE_CODE.test(value) ? value : 'UNKNOWN')
-const failureReason = (error) => {
-  if (typeof error?.code === 'string' && STABLE_CODE.test(error.code)) return error.code
-  if (typeof error?.message === 'string' && STABLE_CODE.test(error.message)) return error.message
-  return 'UNKNOWN'
-}
 const SCHEMA = 1,
   SEMANTICS = `source-day-v1:daily-${DAILY_SUMMARY_SCHEMA_VERSION}`,
   EARLIEST_TTL = 3600000,
@@ -116,6 +109,8 @@ function createSharedUsageStatistics(options = {}) {
     initializedReady = false,
     discoveryPromise = null,
     discovered = false,
+    // 这次打开已经找过一遍最早日（可能没找成）
+    searched = false,
     earliestDate = null,
     // 三家主来源和存盘里最早的一天找过没有。没找过时 earliestDate 只是「已经算过的里面最早的」
     earliestProbed = false,
@@ -126,6 +121,8 @@ function createSharedUsageStatistics(options = {}) {
     opening = Promise.resolve(),
     lastRunAt = null,
     scans = 0,
+    // 扫描子进程反复没了、只好先放下的次数：再往下算也一样，先停下等下次
+    interruptions = 0,
     // 对外只读的已发布快照：只在队列任务结束时整体替换，队列外不读盘不写 days
     published = { days: new Map(), cutoff: null, revision: 0 }
   // 只有 Electron 主进程注入了执行器才走子进程；测试/Node 默认走同进程扫描
@@ -142,6 +139,7 @@ function createSharedUsageStatistics(options = {}) {
       env: toolEnv,
       ...(platform ? { platform } : {}),
       strictScan: true,
+      onUnfinished: scanOptions?.onUnfinished,
       windowKey: scanOptions?.windowKey ?? null,
       windowStart: scanOptions?.windowStart ? new Date(scanOptions.windowStart) : null,
     })
@@ -198,13 +196,25 @@ function createSharedUsageStatistics(options = {}) {
       return executor.earliest({ source: id, homeDir, env: toolEnv, ...(platform ? { platform } : {}) })
     return defaultScanner.earliestOf(id)
   }
-  /** @param {string[]} ids @returns {Promise<string|null>} 这几个来源里最早的一天；读不了的当没有 */
+  /** 找到一半断了：子进程没了、太久没回话、正在退出。和记录读不读得出无关 */
+  const isCutShort = (error) => Boolean(error?.interrupted || error?.disposed || error?.code === 'USAGE_SCAN_WORKER_TIMEOUT')
+  /**
+   * @param {string[]} ids
+   * @returns {Promise<{day: string|null, complete: boolean}>} 这几个来源里最早的一天，读不出的当没有；complete:false 是有的找到一半断了，不能当「没有」
+   */
   const earliestAmong = async (ids) => {
-    const found = await Promise.all(ids.map((id) => earliestIn(id).catch(() => null)))
-    return found.filter(validDay).sort()[0] || null
+    const found = await Promise.allSettled(ids.map(earliestIn))
+    return {
+      day: found.map((item) => item.value).filter(validDay).sort()[0] || null,
+      complete: !found.some((item) => isCutShort(item.reason)),
+    }
   }
-  const logEarliest =
-    sourceEarliestFn || ((id) => earliestAmong(id === 'claude' && extraIds.includes('crewdeck-claude') ? ['claude', 'crewdeck-claude'] : [id]))
+  const logEarliest = async (id) => {
+    if (!sourceEarliestFn) return earliestAmong(id === 'claude' && extraIds.includes('crewdeck-claude') ? ['claude', 'crewdeck-claude'] : [id])
+    // Unreadable logs only lose the log-side hint.
+    const value = await Promise.resolve(id).then(sourceEarliestFn).catch(() => null)
+    return { day: validDay(value) ? value : null, complete: true }
+  }
   const earliestMemo = new Map()
   // 单来源最早有用量的日期 = min(日志目录最早日, 逐日缓存里该来源最早有 token 的日)；日志被清理后缓存仍能保住历史
   // Claude 的日志探测要逐文件读首行，按小时缓存
@@ -213,13 +223,7 @@ function createSharedUsageStatistics(options = {}) {
     const hit = earliestMemo.get(id)
     if (hit && nowFn().getTime() - hit.at < EARLIEST_TTL) return hit.value
     await initialize()
-    let fromLogs = null
-    try {
-      const value = await logEarliest(id)
-      fromLogs = validDay(value) ? value : null
-    } catch {
-      /* Unreadable logs only lose the log-side hint. */
-    }
+    const { day: fromLogs, complete } = await logEarliest(id)
     let fromCache = null
     const cacheSourceIds = id === 'claude' ? ['claude', 'crewdeck-claude'] : [id]
     for (const key of (await storage.list()).sort()) {
@@ -232,6 +236,8 @@ function createSharedUsageStatistics(options = {}) {
       }
     }
     const value = [fromLogs, fromCache].filter(Boolean).sort()[0] || null
+    // 没找成：有知道的先用着，不记住，下次再找；什么都不知道就是说不准
+    if (!complete) return value ?? undefined
     earliestMemo.set(id, { value, at: nowFn().getTime() })
     return value
   }
@@ -370,20 +376,23 @@ function createSharedUsageStatistics(options = {}) {
     if (discoveryPromise) return discoveryPromise
     const before = earliestDate
     discoveryPromise = (async () => {
+      let primary = { day: null, complete: true }
       if (!earliestProbed) {
-        noteEarliest(await (earliestFn ? earliestFn() : earliestAmong(SOURCES)))
+        primary = earliestFn ? { day: await earliestFn(), complete: true } : await earliestAmong(SOURCES)
+        noteEarliest(primary.day)
         await noteEarliestStored()
-        earliestProbed = true
+        earliestProbed = primary.complete
       } else if (!earliestFn && extraIds.length) {
         // 升级前没读 CLAUDE_CONFIG_DIR / CODEX_HOME：已有最早日也按有效目录再探一次主来源，取更早的（Astra 1-4）
-        noteEarliest(await earliestAmong(SOURCES))
+        primary = await earliestAmong(SOURCES)
+        noteEarliest(primary.day)
       }
       // 补充来源单独探测：升级前已经记着最早日的，也要看它们是不是更早（3.0.0 计划第 10 节第 4 条）
       const hints = await Promise.allSettled([...supplementary].map(earliestIn))
       for (const hint of hints) noteEarliest(hint.value)
       // Discovery is only a navigation hint. Day scans report the actual failure;
       // keep primary history usable and try the failed hints again next time.
-      const complete = hints.every((hint) => hint.status === 'fulfilled')
+      const complete = primary.complete && hints.every((hint) => hint.status === 'fulfilled')
       if (!complete && !earliestDate) earliestDate = dayKey(nowFn())
       discovered = complete
       // 页面可能已经拿「算过的里面最早的」显示了：找到更早的要叫它重读，才能往前翻月份
@@ -391,6 +400,7 @@ function createSharedUsageStatistics(options = {}) {
       return earliestDate
     })().finally(() => {
       discoveryPromise = null
+      searched = true
     })
     return discoveryPromise
   }
@@ -502,13 +512,15 @@ function createSharedUsageStatistics(options = {}) {
       ...(entry.legacy ? { legacy: true } : {}),
     }
   }
+  /** 过去的某天，这一家还在算（读不出的、有记录还没写完等着下次刷新的都不算） */
+  const isCounting = (source) => !source || (source.status !== 'failed' && !source.complete && !source.unfinished)
   function pendingSourcesOf(old, key) {
     const past = key < dayKey(nowFn())
     // Old versions can close primary partitions while retaining a missing or partial supplementary partition.
     const pending = new Set(
       [...supplementary].filter((id) => {
         const s = old?.sources[id]
-        return !s || (s.status !== 'failed' && past && s.complete === false)
+        return !s || (past && isCounting(s))
       })
     )
     // 已过账日的主来源若还残缺（不是失败待重试），也要一起补扫完整，不能带着半截主来源封账
@@ -516,7 +528,7 @@ function createSharedUsageStatistics(options = {}) {
       for (const id of sourceIds) {
         if (supplementary.has(id)) continue
         const s = old.sources[id]
-        if (s && s.status !== 'failed' && s.complete === false) pending.add(id)
+        if (s && isCounting(s)) pending.add(id)
       }
     }
     return pending
@@ -535,88 +547,31 @@ function createSharedUsageStatistics(options = {}) {
   function effectiveSnapshot(snap, fallbackCutoff) {
     return snap.cutoff ? snap : { days: snap.days, cutoff: new Date(fallbackCutoff).toISOString(), revision: snap.revision }
   }
+  const scanDay = createDayScan({
+    status,
+    scan,
+    isIsolated: () => Boolean(resolveScanExecutor()),
+    onScan: () => {
+      scans++
+    },
+  })
   async function fillDay(key, cutoff, window, { force = false, retry = false } = {}) {
     const old = await loadDay(key)
     const pending = pendingSourcesOf(old, key)
     if (!needsFill(key, { entry: old, force, retry, supplement: pending })) return false
+    const start = midnight(key)
     const end = new Date(Math.min(midnight(nextDay(key)).getTime(), cutoff.getTime()))
-    if (end <= midnight(key)) return false
-    const sources = { ...(old?.sources || {}) }
+    if (end <= start) return false
+    const isOver = end.getTime() === midnight(nextDay(key)).getTime()
     const wantedIds = sourceIds.filter((id) => {
       if (old && !force && !retry && old.sources[id] && !pending.has(id)) return false
-      return !(retry && old?.sources[id] && old.sources[id].status !== 'failed')
+      // 重试只管读不出的和当时还没写完的，封好的不动
+      return !(retry && old?.sources[id] && old.sources[id].status !== 'failed' && !old.sources[id].unfinished)
     })
     const primaryChanged = wantedIds.some((id) => !supplementary.has(id))
-    let abortedByDispose = false
-    const scanSource = async (id) => {
-      try {
-        const exists = await status(id)
-        if (exists !== 'missing') scans++
-        const raw =
-          exists === 'missing'
-            ? []
-            : await scan(id, midnight(key), end, {
-                windowContext: window.context,
-                strictScan: true,
-                windowKey: window.windowKey,
-                windowStart: window.windowStart,
-              })
-        if (!Array.isArray(raw)) throw Error('INVALID_SCAN_RESULT')
-        const records = raw
-          .filter(
-            (r) =>
-              new Date(r.timestamp).getTime() >= midnight(key).getTime() &&
-              new Date(r.timestamp).getTime() < end.getTime()
-          )
-          .map((r) => ({
-            timestamp: new Date(r.timestamp).toISOString(),
-            model: typeof r.model === 'string' ? r.model : 'unknown',
-            project: typeof r.project === 'string' ? r.project : '未知项目',
-            // 渠道依据（供应商）一路带进缓存，套餐归属要用（3.0.0 计划第 10 节第 5 条）
-            ...(typeof r.provider === 'string' && r.provider.trim() ? { provider: r.provider.trim().slice(0, 64) } : {}),
-            ...Object.fromEntries(
-              FIELDS.map((f) => [
-                f,
-                typeof r[f] === 'number' && Number.isFinite(r[f]) ? Math.max(0, Math.floor(r[f])) : 0,
-              ])
-            ),
-          }))
-        sources[id] = {
-          status: exists === 'missing' ? 'missing' : 'ready',
-          records,
-          cutoff: end.toISOString(),
-          complete: end.getTime() === midnight(nextDay(key)).getTime(),
-        }
-      } catch (error) {
-        // 应用退出时子进程被 dispose 打断：不把正常来源写成 failed 落盘，保留旧缓存下次启动重扫
-        if (error?.disposed === true) {
-          abortedByDispose = true
-          return
-        }
-        // 记下稳定的失败错误码（不存异常文字/路径），排查时能区分权限、格式、超时等
-        const reason = failureReason(error)
-        const previous = old?.sources[id]?.status === 'ready' ? old.sources[id] : old?.sources[id]?.lastSuccess
-        sources[id] = {
-          status: 'failed',
-          reason,
-          records: [],
-          cutoff: end.toISOString(),
-          complete: false,
-          ...(previous ? { lastSuccess: previous } : {}),
-        }
-      }
-    }
-    if (resolveScanExecutor()) {
-      // 各来源在不同的子进程里：一起扫，这天只等最慢的那个
-      await Promise.all(wantedIds.map(scanSource))
-    } else {
-      // 同进程里一起扫不会更快，还要同时占几份内存
-      for (const id of wantedIds) {
-        await scanSource(id)
-        if (abortedByDispose) break
-      }
-    }
-    if (abortedByDispose) return false
+    const { sources: scanned, aborted, interrupted } = await scanDay({ ids: wantedIds, old, start, end, isOver, now: cutoff, window })
+    if (aborted) return false
+    const sources = { ...(old?.sources || {}), ...scanned }
     const entry = {
       schemaVersion: SCHEMA,
       semantics: SEMANTICS,
@@ -635,10 +590,20 @@ function createSharedUsageStatistics(options = {}) {
       (total === 0 || SOURCES.some((id) => sources[id].status === 'missing')))
     )
       entry.legacy = legacy
-    await storage.write(key, entry)
+    const isSettled = isOver && !interrupted && !Object.values(sources).some((source) => source.unfinished)
+    // 先记下「这天还要再算」再存这天：存到一半断电也不会漏掉
+    if (!isSettled && !openDays.has(key)) {
+      openDays.add(key)
+      await storage.write('metadata', metadata())
+    }
+    if (interrupted) {
+      // 子进程没了、少了一家：页面先看到读出来的，盘上不动，下次刷新接着算；排到最后，别一直挡着其他没算完的日子
+      interruptions++
+      openDays.delete(key)
+      openDays.add(key)
+    } else await storage.write(key, entry)
     days.set(key, entry)
-    if (end.getTime() < midnight(nextDay(key)).getTime()) openDays.add(key)
-    else openDays.delete(key)
+    if (isSettled) openDays.delete(key)
     emit(progressListeners, { date: key, revision: revision + 1, cutoff: end.toISOString() })
     return true
   }
@@ -651,7 +616,7 @@ function createSharedUsageStatistics(options = {}) {
     return keys
   }
   /** 一次补数的扫描窗口：里面的天数共用一次列目录 */
-  const openWindow = (windowStart) => ({ windowKey: randomUUID(), windowStart, context: createLogScanWindowContext(windowStart) })
+  const openWindow = (windowStart) => ({ windowKey: randomUUID(), windowStart, context: createLogScanWindowContext(windowStart), retried: new Set() })
   /** 子进程里同一窗口用完即释放（子进程没启动过时不 fork） */
   function closeWindow({ windowKey }) {
     for (const release of [resolveScanExecutor()?.releaseWindow, releaseDshWindow]) {
@@ -663,16 +628,19 @@ function createSharedUsageStatistics(options = {}) {
     }
   }
   const changeEvent = (extra) => ({ revision, cutoff: dataCutoff, today: dayKey(nowFn()), ...extra })
-  /** @param {object} [options] cutoff / force / retry；publish:false 不通知页面；window 用外面开好的窗口 */
+  /** @param {object} [options] cutoff / force / retry；publish:false 不通知页面；window 用外面开好的窗口；stopIfInterrupted 扫描子进程没了就不再往下算 */
   async function fillRange(start, end, options = {}) {
     await initialize()
     const cutoff = new Date(options.cutoff || dataCutoff || nowFn()),
       keys = dates(start, end, cutoff),
       window = options.window || openWindow(midnight(start))
+    const before = interruptions
     let changed = false
     try {
-      for (const key of keys)
+      for (const key of keys) {
         changed = (await fillDay(key, cutoff, window, { force: options.force === true, retry: options.retry === true })) || changed
+        if (options.stopIfInterrupted && interruptions > before) break
+      }
     } finally {
       if (!options.window) closeWindow(window)
     }
@@ -693,7 +661,9 @@ function createSharedUsageStatistics(options = {}) {
     closeWindow,
     fillDays: async (start, end, window) => {
       await opening
-      await ensureRange(start, end, { window, publish: false })
+      const before = interruptions
+      await ensureRange(start, end, { window, publish: false, stopIfInterrupted: true })
+      if (interruptions > before) throw Error('USAGE_SCAN_INTERRUPTED')
     },
     onSlice: () => emit(listeners, changeEvent({ kind: 'history' })),
     onDone: () => emit(listeners, changeEvent()),
@@ -763,8 +733,7 @@ function createSharedUsageStatistics(options = {}) {
         result.total += day.total
         if (day.legacy) result.legacyCacheDays++
       }
-      if (key < today && sourceIds.some((id) => !e.sources[id]?.complete && e.sources[id]?.status !== 'failed'))
-        result.loading = true
+      if (key < today && sourceIds.some((id) => isCounting(e.sources[id]))) result.loading = true
     }
     return { taskId, processedDays, totalDays: keys.length, data: result }
   }
@@ -796,7 +765,12 @@ function createSharedUsageStatistics(options = {}) {
       // 整月都存着：直接给，不等找最早日，也不读盘
       if (!retryDate && earliestDate && published.cutoff && isMonthReady(published)) return finish(published)
       progressCounts()
-      if (!discovered) await discover()
+      if (!discovered) {
+        const finding = discover()
+        // 找过一遍没找成的，后台接着找，找到更早的会通知；不能让每次翻月都等
+        if (searched) finding.catch(() => {})
+        else await finding
+      }
       if (retryDate)
         await ensureRange(retryDate, nextDay(retryDate), { cutoff: new Date(dataCutoff || nowFn()), retry: true })
       else if (earliestDate && firstDayOf(month) < end) {
@@ -828,7 +802,7 @@ function createSharedUsageStatistics(options = {}) {
         if (!s) continue
         if (s.status === 'failed') throw Error('SOURCE_FAILED')
         if (s.status !== 'missing') missingSource = false
-        if (key < dayKey(nowFn()) && !s.complete) pending = true
+        if (key < dayKey(nowFn()) && isCounting(s)) pending = true
         if (s.status !== 'ready') continue
         for (const r of s.records) {
           if (Date.parse(r.timestamp) < recordLimit) records.push({ ...r, source: id })
@@ -906,7 +880,7 @@ function createSharedUsageStatistics(options = {}) {
           if (!failedReasons[displayId]) failedReasons[displayId] = failedReasonOf(id, src)
         }
         if (src.status !== 'missing') present.add(displayId)
-        if (key < today && !src.complete && src.status !== 'failed') pending = true
+        if (key < today && isCounting(src)) pending = true
       }
       records.push(...dayRows(e, limit))
     }
@@ -1018,6 +992,23 @@ function createSharedUsageStatistics(options = {}) {
       revision: snap.revision,
     }
   }
+  /** 把过去还没算完的几天按次序接着算；共用一个窗口，目录只列一次 */
+  async function refillPast(keys, cutoff) {
+    if (!keys.length) return
+    const before = interruptions
+    const window = openWindow(midnight([...keys].sort()[0]))
+    try {
+      for (const key of keys) {
+        // 算到过 24 点的只重试没读好的来源：整天重扫会把日志已清理的旧来源清零（3.0.0 计划第 10 节第 2 条）
+        const old = await loadDay(key)
+        const retry = Boolean(old) && Date.parse(old.cutoff) >= midnight(nextDay(key)).getTime()
+        await fillRange(key, nextDay(key), { cutoff, retry, force: !retry, publish: false, window })
+        if (interruptions > before) return
+      }
+    } finally {
+      closeWindow(window)
+    }
+  }
   async function tick() {
     if (ticking) return ticking
     ticking = enqueue(async () => {
@@ -1035,9 +1026,7 @@ function createSharedUsageStatistics(options = {}) {
         if (key < today && e && hasFailed(e) && !open.includes(key) && !failedClosed.includes(key))
           failedClosed.push(key)
       }
-      for (const key of open.sort()) await fillRange(key, nextDay(key), { cutoff, force: true, publish: false })
-      // 已封账的日子只重试失败的来源：整天重扫会把日志已清理的旧来源清零（3.0.0 计划第 10 节第 2 条）
-      for (const key of failedClosed.sort()) await fillRange(key, nextDay(key), { cutoff, retry: true, publish: false })
+      await refillPast([...open, ...failedClosed], cutoff)
       await fillRange(today, nextDay(today), { cutoff, force: true, publish: false })
       dataCutoff = cutoff.toISOString()
       lastRunAt = dataCutoff

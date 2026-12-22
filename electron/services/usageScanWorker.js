@@ -11,7 +11,8 @@
  * 本进程按 windowKey 创建并复用（见 usageScanWindows），结果与主进程逐条一致。
  *
  * 协议：父进程 postMessage({ id, source, start, end, homeDir, env, platform?, strictScan, windowKey, windowStart })；
- * 本进程回 { id, ok:true, records } 或 { id, ok:false, error:{ code?, message } }。
+ * 本进程回 { id, ok:true, records, unfinished? } 或 { id, ok:false, error:{ code?, message } }；
+ * unfinished 表示有记录还在写，这段时间可能没到齐。
  * { id, type:'earliest', source, homeDir, env, platform? } 找这个来源最早有记录的那天，回 { id, ok:true, earliest }。
  * 另支持 { type:'releaseWindow', windowKey } 在 fillRange 结束后释放窗口上下文。
  *
@@ -47,20 +48,27 @@ function createUsageScanRequestHandler({ createWindowContextFn, scanSourceFn } =
     })
   }
 
-  /** @param {object} message @returns {Promise<Array<object>>} 可以跨进程传的用量记录 */
+  /** @param {object} message @returns {Promise<{records: Array<object>, unfinished?: true}>} 可以跨进程传的用量记录 */
   async function scanRecords(message) {
     const context = windows.contextFor(message)
+    let unfinished = false
     const options = {
       ...(context ? { windowContext: context } : {}),
       strictScan: message.strictScan !== false,
+      onUnfinished: () => {
+        unfinished = true
+      },
     }
     const scan = scanSourceFn || scannerFor(message).scanSource
     const records = await scan(message.source, new Date(message.start), new Date(message.end), options)
     if (!Array.isArray(records)) throw Error('INVALID_SCAN_RESULT')
-    return records.map((record) => ({
-      ...record,
-      timestamp: record?.timestamp instanceof Date ? record.timestamp.toISOString() : record?.timestamp,
-    }))
+    return {
+      records: records.map((record) => ({
+        ...record,
+        timestamp: record?.timestamp instanceof Date ? record.timestamp.toISOString() : record?.timestamp,
+      })),
+      ...(unfinished ? { unfinished } : {}),
+    }
   }
 
   async function handleMessage(message) {
@@ -78,7 +86,7 @@ function createUsageScanRequestHandler({ createWindowContextFn, scanSourceFn } =
       if (message.type === 'earliest') {
         return { id, ok: true, earliest: await scannerFor(message).earliestOf(message.source) }
       }
-      return { id, ok: true, records: await scanRecords(message) }
+      return { id, ok: true, ...(await scanRecords(message)) }
     } catch (error) {
       return {
         id,

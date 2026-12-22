@@ -327,13 +327,13 @@ describe('几个来源同时扫', () => {
     expect(h.entries.get(day)).toEqual(before)
   })
 
-  it('找最早日交给扫描子进程；补充来源没找成的话，下次打开再找', async () => {
+  it('找最早日交给扫描子进程；哪家没找成的话，下次再找', async () => {
     const executor = vi.fn(async () => [])
     executor.releaseWindow = vi.fn()
     const dates = { claude: '2026-08-03', codex: null, dsh: '2026-08-09', agy: '2026-08-01' }
     let broken = true
     executor.earliest = vi.fn(async ({ source }) => {
-      if (source === 'codex') throw new Error('读不了')
+      if (source === 'codex' && broken) throw Object.assign(new Error('子进程没了'), { interrupted: true })
       if (source === 'zcode' && broken) throw new Error('读不了')
       return dates[source] ?? null
     })

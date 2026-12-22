@@ -249,7 +249,7 @@ async function collectAgyEntries(deps, { strict, startMs = -Infinity, endMs = In
     let rows
     try {
       rows = records && file.mtimeMs !== null && file.size !== null
-        ? await records.between(file, startMs, endMs, () => readAgyFile(deps, file))
+        ? await records.between(file, startMs, endMs, () => readAgyFile(deps, file), deps)
         : await readAgyFile(deps, file)
     } catch (error) {
       if (isMissingPathError(error)) continue

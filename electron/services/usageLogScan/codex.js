@@ -11,6 +11,7 @@ const path = require('path')
 const { codexSessionsDir } = require('../../platform/toolPaths')
 const os = require('os')
 const { scanLogFilesInRange, readCandidateLines } = require('../../logScanner')
+const { writtenUntil } = require('../../usageFileWriting')
 const { pathExists, toBeijingDateKey, toSafeInt } = require('./common')
 
 const CODEX_SESSION_ID_REGEX = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
@@ -149,7 +150,7 @@ async function codexRecordsForDay(windowContext, basePath, start, end, options) 
         const rows = await records.between(file, start.getTime(), end.getTime(), async () => {
           const lines = await readCandidateLines(file, options)
           return collectCodexUsageByFile([{ path: file.path, lines }], ...EVER)[0].map((record) => ({ at: record.timestamp.getTime(), record }))
-        })
+        }, options)
         byFile.set(file, rows.map((row) => row.record))
       } catch (error) {
         if (options.strictScan) throw error
@@ -160,6 +161,8 @@ async function codexRecordsForDay(windowContext, basePath, start, end, options) 
     for (const file of group) {
       const lines = await windowContext.linesOf(file, options)
       if (lines !== null) files.push({ file, path: file.path, lines })
+      const until = options.onUnfinished ? writtenUntil(file) : null
+      if (typeof until === 'number' && until < end.getTime()) options.onUnfinished()
     }
     collectCodexUsageByFile(files, start, end).forEach((found, index) => byFile.set(files[index].file, found))
   }
@@ -179,7 +182,7 @@ async function scanCodexLogs(start, end, deps = {}) {
   const codexBasePath = codexSessionsDir({ homeDir: deps.homeDir || os.homedir(), env: deps.env })
   if (!(await pathExistsFn(codexBasePath))) return []
   // 模型上下文和窗口前基线可能在文件开头，不能只读最后 10000 行。
-  const codexOptions = { codexUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}) }
+  const codexOptions = { codexUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}), ...(deps.onUnfinished ? { onUnfinished: deps.onUnfinished } : {}) }
   if (deps.windowContext) return codexRecordsForDay(deps.windowContext, codexBasePath, start, end, codexOptions)
   const result = await scanLogFilesInRangeFn(codexBasePath, start, end, codexOptions)
   const { collectCodexUsageRecords } = await import('../codexUsageRecords.mjs')
