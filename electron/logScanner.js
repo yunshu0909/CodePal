@@ -11,57 +11,51 @@
 
 const fs = require('fs/promises')
 const path = require('path')
-const { createReadStream } = require('fs')
-const readline = require('readline')
-const { StringDecoder } = require('string_decoder')
+const { forEachCodexCandidate, forEachLineWithKey } = require('./usageLineReader')
 
 /**
- * 流式提取 Codex 计量证据，不让正文和工具输出滞留或跨 IPC 传输。
+ * 提取 Codex 计量证据，不让正文和工具输出滞留或跨 IPC 传输。
+ * 正文行不解析（见 usageLineReader），取出来的事件和逐行解析一样。
  * @param {string} filePath - JSONL 文件
  * @returns {Promise<string[]>} 保持原顺序的精简事件
  */
 async function readCodexUsageLines(filePath) {
-  const stream = createReadStream(filePath, { encoding: 'utf-8' })
-  const reader = readline.createInterface({ input: stream, crlfDelay: Infinity })
   const lines = []
-  try {
-    for await (const line of reader) {
-      let data
-      try { data = JSON.parse(line) } catch { continue }
-      if (!data || typeof data !== 'object') continue
-      const payload = data.payload
-      let event
-      if (data.type === 'turn_context') {
-        event = { type: data.type, payload: { model: payload?.model, cwd: payload?.cwd } }
-      } else if (data.type === 'session_meta') {
-        // model_provider 用来把用量归到渠道（openai 或用户自定义的供应商），3.0.0 起保留
-        event = { type: data.type, payload: { forked_from_id: payload?.forked_from_id, model_provider: payload?.model_provider } }
-      } else if (data.type === 'event_msg' && payload?.type === 'token_count' && payload.info?.total_token_usage) {
-        const usage = payload.info.total_token_usage
-        event = { type: data.type, timestamp: data.timestamp, payload: { type: 'token_count', info: { total_token_usage: {
-          input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cached_input_tokens: usage.cached_input_tokens, total_tokens: usage.total_tokens,
-        } } } }
-      }
-      if (event) lines.push(JSON.stringify(event))
+  await forEachCodexCandidate(filePath, (line) => {
+    let data
+    try { data = JSON.parse(line) } catch { return }
+    if (!data || typeof data !== 'object') return
+    const payload = data.payload
+    let event
+    if (data.type === 'turn_context') {
+      event = { type: data.type, payload: { model: payload?.model, cwd: payload?.cwd } }
+    } else if (data.type === 'session_meta') {
+      // model_provider 用来把用量归到渠道（openai 或用户自定义的供应商），3.0.0 起保留
+      event = { type: data.type, payload: { forked_from_id: payload?.forked_from_id, model_provider: payload?.model_provider } }
+    } else if (data.type === 'event_msg' && payload?.type === 'token_count' && payload.info?.total_token_usage) {
+      const usage = payload.info.total_token_usage
+      event = { type: data.type, timestamp: data.timestamp, payload: { type: 'token_count', info: { total_token_usage: {
+        input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cached_input_tokens: usage.cached_input_tokens, total_tokens: usage.total_tokens,
+      } } } }
     }
-    return lines
-  } finally {
-    reader.close()
-    stream.destroy()
-  }
+    if (event) lines.push(JSON.stringify(event))
+  })
+  return lines
 }
 
+/** 用量字段的键；正文里的同名文字前后是 \"，对不上 */
+const USAGE_KEY = Buffer.from('"usage"')
+
 /**
- * 流式提取 Claude 用量行（不整份读文件）
+ * 提取 Claude 用量行（不整份读进内存）
  *
  * 语义与旧实现（`fs.readFile` 全文 → split('\n') → 过滤空行 → 取**末尾 N 行** → 逐行 parse）
- * **完全等价**，但不再把整份日志读成字符串常驻内存（本机单文件最大 115MB，三源并行时是
- * 内存峰值的主因）。要点：
+ * **完全等价**。要点：
  *
- * - 环形缓冲**按「非空行」占槽**，而不是按「用量行」占槽。否则"末尾 N 行里没有用量行"
- *   的情况下会把本应被裁掉的旧用量行多算出来 —— 那是行为漂移，不是优化。
- * - 每个非空行都必须交给 `JSON.parse` 判断结构；不能用 `"usage"` 子串预筛，因为 JSON
- *   键允许 Unicode 转义，合法的 `"us\u0061ge"` 会被字符串匹配错误丢弃。
+ * - 「末尾 N 行」**按非空行数**算，不按用量行算。否则"末尾 N 行里没有用量行"的情况下会把本应
+ *   被裁掉的旧用量行多算出来 —— 那是行为漂移，不是优化。所以没有用量的行也要数。
+ * - 只按 LF 分行：裸 CR 在 JSON 字段之间是合法空白，当成换行会把一条完整记录拆坏。
+ * - 没有 `"usage"` 这个键的行不解析；键可能写成 `"us\u0061ge"`，带这类转义的行照样整行解析。
  * - 只保留用量必要字段，逐行紧凑化，内存量级由"末尾 N 行"决定，与文件总大小无关。
  *
  * @param {string} filePath - JSONL 文件
@@ -69,75 +63,30 @@ async function readCodexUsageLines(filePath) {
  * @returns {Promise<string[]>} 紧凑化后的用量行（保持原顺序）
  */
 async function readClaudeUsageLines(filePath, maxLinesPerFile) {
-  const stream = createReadStream(filePath)
-  const decoder = new StringDecoder('utf8')
-
   const limit = maxLinesPerFile > 0 ? maxLinesPerFile : 0
-  const ring = limit > 0 ? new Array(limit).fill(null) : null
-  let nonEmptyCount = 0
-  let pending = ''
-
-  /**
-   * 与旧实现 `content.split('\n').filter(line => line.trim())` **逐行等价**：
-   * - 只按 LF 分行。不要用 readline：它把裸 CR 也当行边界，而 JSON 字段之间的
-   *   CR 是合法空白，按 readline 会把一条完整记录拆坏（旧实现不会）。
-   * - 不做 `"usage"` 子串预筛。子串匹配不是「含 usage 字段」的必要条件——
-   *   键写成 `"us\u0061ge"` 时 JSON.parse 仍得到 usage，但子串不中，
-   *   预筛会静默丢掉这条合法记录。正确性优先于这点 CPU。
-   */
-  function handleLine(raw) {
-    if (!raw.trim()) return
-
-    const index = nonEmptyCount
-    nonEmptyCount += 1
-
-    let compact = null
-    try {
-      const data = JSON.parse(raw)
-      const message = data?.message
-      if (message?.usage) {
-        compact = JSON.stringify({
-          timestamp: data.timestamp || message.timestamp || null,
-          cwd: typeof data.cwd === 'string' ? data.cwd : null,
-          message: {
-            id: typeof message.id === 'string' ? message.id : null,
-            model: message.model,
-            usage: message.usage,
-          },
-        })
-      }
-    } catch {
-      compact = null
-    }
-
-    if (ring) ring[index % limit] = compact
-  }
-
-  try {
-    for await (const chunk of stream) {
-      pending += decoder.write(chunk)
-      let index
-      while ((index = pending.indexOf('\n')) >= 0) {
-        handleLine(pending.slice(0, index))
-        pending = pending.slice(index + 1)
-      }
-    }
-    pending += decoder.end()
-    if (pending !== '') handleLine(pending)
-  } finally {
-    stream.destroy()
-  }
-
-  if (!ring) return []
-
-  // 环形缓冲此刻正好覆盖末尾 min(总非空行数, limit) 行，按时间顺序回放
-  const keep = Math.min(nonEmptyCount, limit)
-  const kept = []
-  for (let index = nonEmptyCount - keep; index < nonEmptyCount; index += 1) {
-    const line = ring[index % limit]
-    if (line) kept.push(line)
-  }
-  return kept
+  let found = []
+  const total = await forEachLineWithKey(filePath, USAGE_KEY, (raw, index) => {
+    if (!limit) return
+    let data
+    try { data = JSON.parse(raw) } catch { return }
+    const message = data?.message
+    if (!message?.usage) return
+    found.push({
+      index,
+      line: JSON.stringify({
+        timestamp: data.timestamp || message.timestamp || null,
+        cwd: typeof data.cwd === 'string' ? data.cwd : null,
+        message: {
+          id: typeof message.id === 'string' ? message.id : null,
+          model: message.model,
+          usage: message.usage,
+        },
+      }),
+    })
+    // 早就落在末尾 N 行之外的先丢掉，内存不随文件变大
+    if (found.length >= limit * 2) found = found.filter((item) => item.index > index - limit)
+  })
+  return found.filter((item) => item.index >= total - limit).map((item) => item.line)
 }
 
 /**
