@@ -81,6 +81,7 @@ module.exports = {
   scanDshLogs: dsh.scanDshLogs,
   scanDshLogsInProcess: dsh.scanDshLogsInProcess,
   setDshIsolatedRunner: dsh.setDshIsolatedRunner,
+  releaseDshWindow: dsh.releaseDshWindow,
   readClaudeUsageLines,
   listDshSessionLogs: dsh.listDshSessionLogs,
   iterateDshLines: dsh.iterateDshLines,

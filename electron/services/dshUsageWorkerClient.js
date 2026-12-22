@@ -107,9 +107,10 @@ function createDshWorkerRunner(options = {}) {
    * 在隔离进程中扫描一个时间窗口
    * @param {Date} start - 窗口开始（含）
    * @param {Date} end - 窗口结束（不含）
+   * @param {{strictScan?: boolean, windowKey?: string, windowStart?: Date}} [scanOptions] - 严格扫描；同一次补数的窗口
    * @returns {Promise<Array<object>>} 用量记录；隔离进程不可用时为空数组
    */
-  function runDshScanInWorker(start, end, {strictScan = false} = {}) {
+  function runDshScanInWorker(start, end, { strictScan = false, windowKey, windowStart } = {}) {
     return new Promise((resolve, reject) => {
       const fail = () => strictScan ? reject(new Error('DSH_WORKER_UNAVAILABLE')) : resolve([])
       let requestChild
@@ -147,6 +148,7 @@ function createDshWorkerRunner(options = {}) {
           env: defaultEnv,
           ...(platform ? { platform } : {}),
           ...(strictScan ? {strictScan:true} : {}),
+          ...(windowKey ? { windowKey, windowStart: new Date(windowStart ?? start).toISOString() } : {}),
         })
       } catch (error) {
         pending.delete(id)
@@ -155,6 +157,16 @@ function createDshWorkerRunner(options = {}) {
         fail()
       }
     })
+  }
+
+  /** 一次补数结束后释放窗口；子进程没启动过就不为它启动 */
+  runDshScanInWorker.releaseWindow = (windowKey) => {
+    if (!child || !windowKey) return
+    try {
+      child.postMessage({ type: 'releaseWindow', windowKey })
+    } catch {
+      // 子进程已退出，无需释放
+    }
   }
 
   /** 应用退出时释放：结束子进程，等待中的请求按原有降级规则了结 */

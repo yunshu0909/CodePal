@@ -81,7 +81,7 @@ function stableError(code, message = code) {
  * @param {Function} [options.setTimeoutFn] - 计时器工厂（测试注入）
  * @param {Function} [options.clearTimeoutFn] - 清除计时器（测试注入）
  * @param {object} [options.logger] - 日志器
- * @returns {(request: object) => Promise<Array<object>>} 扫描执行器（附带 releaseWindow / dispose）
+ * @returns {(request: object) => Promise<Array<object>>} 扫描执行器（附带 earliest / releaseWindow / dispose）
  */
 function createUsageScanWorkerRunner(options = {}) {
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS
@@ -179,18 +179,13 @@ function createUsageScanWorkerRunner(options = {}) {
         return
       }
 
-      if (!Array.isArray(message.records)) {
-        logger.warn('Usage scan worker returned invalid records payload')
+      const value = entry.decode(message)
+      if (value === undefined) {
+        logger.warn('Usage scan worker returned invalid payload')
         entry.reject(stableError(WORKER_FAILED))
         return
       }
-
-      entry.resolve(
-        message.records.map((record) => ({
-          ...record,
-          timestamp: record?.timestamp instanceof Date ? record.timestamp : new Date(record?.timestamp),
-        }))
-      )
+      entry.resolve(value)
     })
 
     // 只处理当前子进程的退出：超时后被替换掉的旧子进程晚到的 exit 不能误伤新进程的请求
@@ -204,19 +199,12 @@ function createUsageScanWorkerRunner(options = {}) {
   }
 
   /**
-   * 在隔离进程中扫描一个来源的时间窗口
-   * @param {object} request - 扫描请求
-   * @param {string} request.source - 来源 id（claude / codex / dsh / agy / zcode / kimi / minimax / codepal）
-   * @param {Date} request.start - 窗口开始（含）
-   * @param {Date} request.end - 窗口结束（不含）
-   * @param {string} [request.homeDir] - 用户主目录
-   * @param {object} [request.env] - 环境变量（只挑扫描需要的路径变量传给子进程）
-   * @param {boolean} [request.strictScan] - 严格扫描
-   * @param {string|null} [request.windowKey] - 同一次 fillRange 的窗口标识
-   * @param {Date|string|null} [request.windowStart] - 窗口上下文起点
-   * @returns {Promise<Array<object>>} 用量记录；任何失败都 reject
+   * 发一条请求给子进程并等回话
+   * @param {() => object} buildMessage - 消息内容（不含 id）；拼不出来按子进程不可用处理
+   * @param {(message: object) => any} decode - 从回话里取结果；返回 undefined 表示回话不对
+   * @returns {Promise<any>} 任何失败都 reject
    */
-  function runUsageScanInWorker(request = {}) {
+  function send(buildMessage, decode) {
     return new Promise((resolve, reject) => {
       if (disposed) {
         reject(disposedError())
@@ -252,26 +240,10 @@ function createUsageScanWorkerRunner(options = {}) {
         failPendingForChild(requestChild, WORKER_UNAVAILABLE, 'worker restarted after timeout')
       }, timeoutMs)
 
-      pending.set(id, { resolve, reject, timer, child: requestChild })
+      pending.set(id, { resolve, reject, decode, timer, child: requestChild })
 
       try {
-        const start = request.start instanceof Date ? request.start : new Date(request.start)
-        const end = request.end instanceof Date ? request.end : new Date(request.end)
-        const windowStart = request.windowStart
-          ? new Date(request.windowStart)
-          : null
-        requestChild.postMessage({
-          id,
-          source: request.source,
-          start: start.toISOString(),
-          end: end.toISOString(),
-          homeDir: request.homeDir ?? options.homeDir,
-          env: pickScanEnv(request.env ?? options.env ?? {}),
-          ...(request.platform ?? options.platform ? { platform: request.platform ?? options.platform } : {}),
-          strictScan: request.strictScan !== false,
-          windowKey: request.windowKey ?? null,
-          windowStart: windowStart && !Number.isNaN(windowStart.getTime()) ? windowStart.toISOString() : null,
-        })
+        requestChild.postMessage({ id, ...buildMessage() })
       } catch {
         pending.delete(id)
         clearTimer(timer)
@@ -287,6 +259,60 @@ function createUsageScanWorkerRunner(options = {}) {
       }
     })
   }
+
+  /** @param {object} request @returns {object} 这条请求要看哪个主目录、哪几个目录覆盖变量 */
+  const whereOf = (request) => ({
+    source: request.source,
+    homeDir: request.homeDir ?? options.homeDir,
+    env: pickScanEnv(request.env ?? options.env ?? {}),
+    ...(request.platform ?? options.platform ? { platform: request.platform ?? options.platform } : {}),
+  })
+
+  /**
+   * 在隔离进程中扫描一个来源的时间窗口
+   * @param {object} request - 扫描请求
+   * @param {string} request.source - 来源 id（claude / codex / dsh / agy / zcode / kimi / minimax / codepal）
+   * @param {Date} request.start - 窗口开始（含）
+   * @param {Date} request.end - 窗口结束（不含）
+   * @param {string} [request.homeDir] - 用户主目录
+   * @param {object} [request.env] - 环境变量（只挑扫描需要的路径变量传给子进程）
+   * @param {boolean} [request.strictScan] - 严格扫描
+   * @param {string|null} [request.windowKey] - 同一次 fillRange 的窗口标识
+   * @param {Date|string|null} [request.windowStart] - 窗口上下文起点
+   * @returns {Promise<Array<object>>} 用量记录；任何失败都 reject
+   */
+  function runUsageScanInWorker(request = {}) {
+    const buildMessage = () => {
+      const windowStart = request.windowStart ? new Date(request.windowStart) : null
+      return {
+        ...whereOf(request),
+        start: new Date(request.start).toISOString(),
+        end: new Date(request.end).toISOString(),
+        strictScan: request.strictScan !== false,
+        windowKey: request.windowKey ?? null,
+        windowStart: windowStart && !Number.isNaN(windowStart.getTime()) ? windowStart.toISOString() : null,
+      }
+    }
+    return send(buildMessage, ({ records }) =>
+      Array.isArray(records)
+        ? records.map((record) => ({
+            ...record,
+            timestamp: record?.timestamp instanceof Date ? record.timestamp : new Date(record?.timestamp),
+          }))
+        : undefined
+    )
+  }
+
+  /**
+   * 在隔离进程中找一个来源最早有记录的那天（要读几千个文件头，不占主进程）
+   * @param {{source: string, homeDir?: string, env?: object, platform?: string}} request - 来源和目录
+   * @returns {Promise<string|null>} YYYY-MM-DD；没有记录为 null；任何失败都 reject
+   */
+  runUsageScanInWorker.earliest = (request = {}) =>
+    send(
+      () => ({ type: 'earliest', ...whereOf(request) }),
+      ({ earliest }) => (earliest === null || typeof earliest === 'string' ? earliest : undefined)
+    )
 
   /** 释放某个 fillRange 的窗口上下文；子进程没启动过就不为它启动 */
   runUsageScanInWorker.releaseWindow = (windowKey) => {

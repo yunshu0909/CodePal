@@ -8,19 +8,17 @@
  * 扫描抛错回 { ok:false, error }，由客户端 reject，交给 fillDay 记成该来源该天 failed。
  *
  * 窗口上下文：同一次主进程 fillRange 会带同一个 windowKey 连续扫多天，
- * 本进程按 windowKey 创建并复用 createLogScanWindowContext，结果与主进程逐条一致。
+ * 本进程按 windowKey 创建并复用（见 usageScanWindows），结果与主进程逐条一致。
  *
  * 协议：父进程 postMessage({ id, source, start, end, homeDir, env, platform?, strictScan, windowKey, windowStart })；
  * 本进程回 { id, ok:true, records } 或 { id, ok:false, error:{ code?, message } }。
+ * { id, type:'earliest', source, homeDir, env, platform? } 找这个来源最早有记录的那天，回 { id, ok:true, earliest }。
  * 另支持 { type:'releaseWindow', windowKey } 在 fillRange 结束后释放窗口上下文。
  *
  * @module electron/services/usageScanWorker
  */
-const { createLogScanWindowContext } = require('../logScanner')
 const { createUsageSourceScanner, pickScanEnv } = require('./usageSourceScan')
-
-/** 子进程里同时保留的窗口上下文上限，防止主进程漏发释放时无界增长 */
-const MAX_WINDOW_CONTEXTS = 16
+const { MAX_WINDOW_CONTEXTS, createScanWindows } = require('./usageScanWindows')
 
 /**
  * 创建一条扫描请求的处理函数（便于单测注入窗口上下文工厂）
@@ -29,30 +27,10 @@ const MAX_WINDOW_CONTEXTS = 16
  * @param {Function} [deps.scanSourceFn] - 自定义来源扫描（测试用）
  * @returns {(message: object) => Promise<object>} 请求处理函数
  */
-function createUsageScanRequestHandler({ createWindowContextFn = createLogScanWindowContext, scanSourceFn } = {}) {
-  const windows = new Map()
+function createUsageScanRequestHandler({ createWindowContextFn, scanSourceFn } = {}) {
+  const windows = createScanWindows({ createWindowContextFn })
 
-  function windowContextFor(message) {
-    if (!message.windowKey) return null
-    if (windows.has(message.windowKey)) {
-      const hit = windows.get(message.windowKey)
-      // 刷新 LRU 顺序
-      windows.delete(message.windowKey)
-      windows.set(message.windowKey, hit)
-      return hit
-    }
-    const candidate = message.windowStart ? new Date(message.windowStart) : new Date(message.start)
-    const windowStart = Number.isNaN(candidate.getTime()) ? new Date(message.start) : candidate
-    const context = createWindowContextFn(windowStart)
-    windows.set(message.windowKey, context)
-    if (windows.size > MAX_WINDOW_CONTEXTS) {
-      const oldestKey = windows.keys().next().value
-      windows.delete(oldestKey)
-    }
-    return context
-  }
-
-  function defaultScanSource(message) {
+  function scannerFor(message) {
     const rawEnv = message.env && typeof message.env === 'object' ? message.env : {}
     const scanEnv = pickScanEnv(rawEnv)
     // APPDATA 不进跨进程白名单（避免带出无关变量），Windows 子进程里照 dshUsageWorker 从自身环境兜底
@@ -62,12 +40,27 @@ function createUsageScanRequestHandler({ createWindowContextFn = createLogScanWi
         : process.env.APPDATA
       if (typeof appData === 'string' && appData) scanEnv.APPDATA = appData
     }
-    const scanner = createUsageSourceScanner({
+    return createUsageSourceScanner({
       homeDir: message.homeDir,
       env: scanEnv,
       ...(message.platform ? { platform: message.platform } : {}),
     })
-    return (source, start, end, options) => scanner.scanSource(source, start, end, options)
+  }
+
+  /** @param {object} message @returns {Promise<Array<object>>} 可以跨进程传的用量记录 */
+  async function scanRecords(message) {
+    const context = windows.contextFor(message)
+    const options = {
+      ...(context ? { windowContext: context } : {}),
+      strictScan: message.strictScan !== false,
+    }
+    const scan = scanSourceFn || scannerFor(message).scanSource
+    const records = await scan(message.source, new Date(message.start), new Date(message.end), options)
+    if (!Array.isArray(records)) throw Error('INVALID_SCAN_RESULT')
+    return records.map((record) => ({
+      ...record,
+      timestamp: record?.timestamp instanceof Date ? record.timestamp.toISOString() : record?.timestamp,
+    }))
   }
 
   async function handleMessage(message) {
@@ -76,31 +69,16 @@ function createUsageScanRequestHandler({ createWindowContextFn = createLogScanWi
     }
 
     if (message.type === 'releaseWindow') {
-      if (message.windowKey) windows.delete(message.windowKey)
+      if (message.windowKey) windows.release(message.windowKey)
       return { type: 'released', windowKey: message.windowKey || null }
     }
 
     const id = message.id
     try {
-      const start = new Date(message.start)
-      const end = new Date(message.end)
-      const context = windowContextFor(message)
-      const options = {
-        ...(context ? { windowContext: context } : {}),
-        strictScan: message.strictScan !== false,
+      if (message.type === 'earliest') {
+        return { id, ok: true, earliest: await scannerFor(message).earliestOf(message.source) }
       }
-      const scan = scanSourceFn || defaultScanSource(message)
-      const records = await scan(message.source, start, end, options)
-      if (!Array.isArray(records)) throw Error('INVALID_SCAN_RESULT')
-
-      return {
-        id,
-        ok: true,
-        records: records.map((record) => ({
-          ...record,
-          timestamp: record?.timestamp instanceof Date ? record.timestamp.toISOString() : record?.timestamp,
-        })),
-      }
+      return { id, ok: true, records: await scanRecords(message) }
     } catch (error) {
       return {
         id,

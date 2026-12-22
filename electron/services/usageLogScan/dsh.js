@@ -335,6 +335,11 @@ function setDshIsolatedRunner(runner) {
   dshIsolatedRunner = typeof runner === 'function' ? runner : null
 }
 
+/** 一次补数结束，通知子进程释放它的窗口（没走子进程时什么都不做） */
+function releaseDshWindow(windowKey) {
+  dshIsolatedRunner?.releaseWindow?.(windowKey)
+}
+
 /**
  * 扫描 DSH 会话日志并提取用量记录
  *
@@ -350,7 +355,9 @@ function setDshIsolatedRunner(runner) {
 async function scanDshLogs(start, end, deps = {}) {
   if (dshIsolatedRunner && deps.useDshIsolation !== false) {
     try {
-      return await (deps.strictScan ? dshIsolatedRunner(start, end, {strictScan:true}) : dshIsolatedRunner(start, end))
+      if (!deps.strictScan) return await dshIsolatedRunner(start, end)
+      const inWindow = deps.windowKey ? { windowKey: deps.windowKey, windowStart: deps.windowStart } : {}
+      return await dshIsolatedRunner(start, end, { strictScan: true, ...inWindow })
     } catch (error) {
       if (deps.strictScan) throw error
       return []
@@ -528,6 +535,7 @@ module.exports = {
   listDshSessionLogs,
   iterateDshLines,
   setDshIsolatedRunner,
+  releaseDshWindow,
   scanDshLogs,
   scanDshLogsInProcess,
   findEarliestDshDate,
