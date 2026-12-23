@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-21",
-  "updatedAt": "2026-12-21",
+  "version": "2026-12-23",
+  "updatedAt": "2026-12-23",
   "exchangeRate": 6.7083,
   "exchangeRateDate": "2026-12-21",
   "aliases": {
@@ -86,8 +86,22 @@
         }
       ]
     },
+    "claude-sonnet-5-6": {
+      "displayName": "Claude Sonnet 5.6",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5
+    },
     "claude-opus-5-5": {
       "displayName": "Claude Opus 5.5",
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
+      "cacheWrite": 5
+    },
+    "claude-opus-5-6": {
+      "displayName": "Claude Opus 5.6",
       "input": 4,
       "output": 20,
       "cacheRead": 0.2,
