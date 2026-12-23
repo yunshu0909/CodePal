@@ -51,6 +51,36 @@ function createDayScan({ status, scan, isIsolated, onScan }) {
     }
     const lastReadyOf = (id) => (old?.sources[id]?.status === 'ready' ? old.sources[id] : old?.sources[id]?.lastSuccess)
 
+    /** 一趟里每家只多试一次：一扫就没的，不能每天都试两遍 */
+    async function scanTwice(id, from, to, scanOptions) {
+      try {
+        return await scan(id, from, to, scanOptions)
+      } catch (error) {
+        if (error?.interrupted !== true || error.disposed === true || window.retried.has(id)) throw error
+        window.retried.add(id)
+        return scan(id, from, to, scanOptions)
+      }
+    }
+
+    function notScanned(id, error) {
+      // 应用退出时子进程被 dispose 打断：不把正常来源写成 failed 落盘，保留旧缓存下次启动重扫
+      if (error?.disposed === true) {
+        aborted = true
+        return
+      }
+      if (error?.interrupted === true) interrupted = true
+      // 记下稳定的失败错误码（不存异常文字/路径），排查时能区分权限、格式、超时等
+      const previous = lastReadyOf(id)
+      sources[id] = {
+        status: 'failed',
+        reason: failureReason(error),
+        records: [],
+        cutoff: end.toISOString(),
+        complete: false,
+        ...(previous ? { lastSuccess: previous } : {}),
+      }
+    }
+
     async function scanSource(id) {
       try {
         const exists = await status(id)
@@ -59,7 +89,7 @@ function createDayScan({ status, scan, isIsolated, onScan }) {
         const onUnfinished = () => {
           unfinished = true
         }
-        const raw = exists === 'missing' ? [] : await scan(id, start, end, { ...options, onUnfinished })
+        const raw = exists === 'missing' ? [] : await scanTwice(id, start, end, { ...options, onUnfinished })
         if (!Array.isArray(raw)) throw Error('INVALID_SCAN_RESULT')
         sources[id] = {
           status: exists === 'missing' ? 'missing' : 'ready',
@@ -69,47 +99,26 @@ function createDayScan({ status, scan, isIsolated, onScan }) {
           ...(isOver && unfinished ? { unfinished } : {}),
         }
       } catch (error) {
-        // 应用退出时子进程被 dispose 打断：不把正常来源写成 failed 落盘，保留旧缓存下次启动重扫
-        if (error?.disposed === true) {
-          aborted = true
-          return
-        }
-        if (error?.interrupted === true) {
-          // 一趟里每家只多试一次：一扫就没的，不能每天都试两遍
-          if (!window.retried.has(id)) {
-            window.retried.add(id)
-            return scanSource(id)
-          }
-          interrupted = true
-        }
-        // 记下稳定的失败错误码（不存异常文字/路径），排查时能区分权限、格式、超时等
-        const reason = failureReason(error)
-        const previous = lastReadyOf(id)
-        sources[id] = {
-          status: 'failed',
-          reason,
-          records: [],
-          cutoff: end.toISOString(),
-          complete: false,
-          ...(previous ? { lastSuccess: previous } : {}),
-        }
+        notScanned(id, error)
       }
-    }
-
-    const giveUpIfClosing = (error) => {
-      if (error?.disposed === true) aborted = true
-      return []
     }
 
     /** 日志里已经没了的，用存下的补回来 */
     async function keepLost(id, scanned) {
       const source = sources[id]
-      const { records, kept } = await keepStored(lastReadyOf(id)?.records || [], source.records, async () => {
-        // 同一条改由另一家读到了（工具换了目录），或者挪到了零点以后（先写中间数、后写最终数）：不算没了
-        const later = now > end ? await scan(id, end, now, options).catch(giveUpIfClosing) : []
-        return new Set([...scanned.flatMap((other) => other.records.map((record) => record.id)), ...later.map((record) => record.messageId)])
-      })
-      if (kept) Object.assign(source, { status: 'ready', records, kept })
+      try {
+        const { records, kept } = await keepStored(lastReadyOf(id)?.records || [], source.records, async () => ({
+          // 改由另一家读到了（工具换了目录）
+          others: scanned.filter((other) => other.id !== id).flatMap((other) => other.records),
+          // 挪到了零点以后（先写中间数、后写最终数）
+          later: now > end ? toStored(await scanTwice(id, end, now, options), end.getTime(), now.getTime()) : [],
+        }))
+        if (kept) Object.assign(source, { status: 'ready', records, kept })
+        else source.records = records
+      } catch (error) {
+        // 没查成不等于没挪走：和没扫成一样处理
+        notScanned(id, error)
+      }
     }
 
     if (isIsolated()) {
@@ -126,8 +135,9 @@ function createDayScan({ status, scan, isIsolated, onScan }) {
 
     // 都扫完才对：要知道是不是改由另一家读到了
     const readyIds = ids.filter((id) => sources[id].status !== 'failed')
-    const scanned = readyIds.map((id) => ({ records: sources[id].records }))
+    const scanned = readyIds.map((id) => ({ id, records: sources[id].records }))
     for (const id of readyIds) await keepLost(id, scanned)
+    if (aborted) return { sources, aborted, interrupted }
     for (const id of readyIds) if (sources[id].complete) sources[id].records = withoutIds(sources[id].records)
     return { sources, aborted, interrupted }
   }

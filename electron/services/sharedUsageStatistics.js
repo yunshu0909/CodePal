@@ -102,7 +102,9 @@ function createSharedUsageStatistics(options = {}) {
   const days = new Map(),
     listeners = new Set(),
     progressListeners = new Set()
+  // openDays：整天都要重算的。waitingDays：过完了、只等某一家把记录写完的；分开记，3.0.2 见到 openDays 会整天重扫，清掉别家封好的
   const openDays = new Set(),
+    waitingDays = new Set(),
     demand = new Map()
   let tail = Promise.resolve(),
     initialized = null,
@@ -276,6 +278,7 @@ function createSharedUsageStatistics(options = {}) {
           discovered = m.discovered === true && (!background || m.backgroundVersion === 1) &&
             (!extraIds.length || m.sourcesVersion === SOURCES_VERSION)
           for (const key of m.openDays || []) if (validDay(key)) openDays.add(key)
+          for (const key of m.waitingDays || []) if (validDay(key)) waitingDays.add(key)
         }
         initializedReady = true
       })()
@@ -291,6 +294,7 @@ function createSharedUsageStatistics(options = {}) {
     ...(earliestProbed ? {} : { earliestProbed: false }),
     discovered,
     openDays: [...openDays],
+    ...(waitingDays.size ? { waitingDays: [...waitingDays] } : {}),
     ...(background ? { backgroundVersion: 1 } : {}),
     ...(extraIds.length ? { sourcesVersion: SOURCES_VERSION } : {}),
   })
@@ -324,7 +328,10 @@ function createSharedUsageStatistics(options = {}) {
   }
   async function readCachedDay(key) {
     const entry = await storage.read(key)
-    return good(entry, key) ? entry : null
+    if (!good(entry, key)) return null
+    // 中间用旧版打开过，它不认识 waitingDays、会丢掉：从日文件上认回来
+    if (!openDays.has(key) && isWaiting(entry)) waitingDays.add(key)
+    return entry
   }
   async function loadDay(key) {
     if (days.has(key)) return days.get(key)
@@ -512,6 +519,8 @@ function createSharedUsageStatistics(options = {}) {
       ...(entry.legacy ? { legacy: true } : {}),
     }
   }
+  /** 这天有哪家的记录还没写完，等着下次刷新 */
+  const isWaiting = (entry) => Object.values(entry.sources).some((source) => source?.unfinished === true)
   /** 过去的某天，这一家还在算（读不出的、有记录还没写完等着下次刷新的都不算） */
   const isCounting = (source) => !source || (source.status !== 'failed' && !source.complete && !source.unfinished)
   function pendingSourcesOf(old, key) {
@@ -590,20 +599,23 @@ function createSharedUsageStatistics(options = {}) {
       (total === 0 || SOURCES.some((id) => sources[id].status === 'missing')))
     )
       entry.legacy = legacy
-    const isSettled = isOver && !interrupted && !Object.values(sources).some((source) => source.unfinished)
+    const isSettled = isOver && !interrupted && !isWaiting(entry)
+    // 盘上那份已经算到 24 点的，只重试没好的那几家（同 refillPast）
+    const isStoredToEnd = interrupted ? Boolean(old) && Date.parse(old.cutoff) >= midnight(nextDay(key)).getTime() : isOver
+    const list = isStoredToEnd ? waitingDays : openDays
     // 先记下「这天还要再算」再存这天：存到一半断电也不会漏掉
-    if (!isSettled && !openDays.has(key)) {
-      openDays.add(key)
+    if (!isSettled && !list.has(key)) {
+      list.add(key)
       await storage.write('metadata', metadata())
     }
     if (interrupted) {
       // 子进程没了、少了一家：页面先看到读出来的，盘上不动，下次刷新接着算；排到最后，别一直挡着其他没算完的日子
       interruptions++
-      openDays.delete(key)
-      openDays.add(key)
+      list.delete(key)
+      list.add(key)
     } else await storage.write(key, entry)
     days.set(key, entry)
-    if (isSettled) openDays.delete(key)
+    for (const other of [openDays, waitingDays]) if (isSettled || other !== list) other.delete(key)
     emit(progressListeners, { date: key, revision: revision + 1, cutoff: end.toISOString() })
     return true
   }
@@ -1015,7 +1027,7 @@ function createSharedUsageStatistics(options = {}) {
       await initialize()
       const cutoff = nowFn(),
         today = dayKey(cutoff),
-        open = [...openDays].filter((key) => key < today),
+        open = [...new Set([...openDays, ...waitingDays])].filter((key) => key < today),
         failedClosed = []
       for (const [key, touched] of demand) {
         if (cutoff.getTime() - touched > 600000) {
@@ -1137,7 +1149,7 @@ function createSharedUsageStatistics(options = {}) {
       listeners.add(fn)
       return () => listeners.delete(fn)
     },
-    snapshot: () => ({ revision, dataCutoff, lastRunAt, earliestDate, scans, queuedOpenDays: openDays.size }),
+    snapshot: () => ({ revision, dataCutoff, lastRunAt, earliestDate, scans, queuedOpenDays: new Set([...openDays, ...waitingDays]).size }),
     async earliestLedgerDay() {
       await initialize()
       for (const key of (await storage.list()).sort()) {

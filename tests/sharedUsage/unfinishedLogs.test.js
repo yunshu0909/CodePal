@@ -29,11 +29,11 @@ const kimiRow = (id, input, time) => ({ type: 'context.append_loop_event', time:
 
 /** 每家一份会话：11 月 12 日两条，10 和 90 */
 const SOURCES = {
-  claude: { file: '.claude/projects/-Users-demo-app/a.jsonl', body: () => Buffer.from(jsonl([claudeRow('m1', 10, at(DAY, 3)), claudeRow('m2', 90, at(DAY, 4))])) },
-  codex: { file: `.codex/sessions/2026/11/12/rollout-a-00000001-1111-2222-3333-444444444444.jsonl`, body: () => Buffer.from(jsonl([{ timestamp: at(DAY, 3), type: 'turn_context', payload: { model: 'gpt-6-astra', cwd: '/Users/demo/app' } }, codexCount(10, at(DAY, 3)), codexCount(100, at(DAY, 4))])) },
-  dsh: { file: '.dsh/sessions/--demo--/session-x/session.v3.jsonl.zstd', body: () => zstd([{ type: 'session', id: 'x', createdAt: Date.parse(at(DAY, 3)), cwd: '/Users/demo/app' }, dshRow(1, 10, at(DAY, 3)), dshRow(2, 90, at(DAY, 4))]) },
-  agy: { file: '.gemini/antigravity-cli/brain/one/.system_generated/logs/transcript_full.jsonl', body: () => Buffer.from(jsonl([agyRow(1, 10, at(DAY, 3)), agyRow(2, 90, at(DAY, 4))])) },
-  kimi: { file: '.kimi-code/sessions/p/s/agents/main/wire.jsonl', body: () => Buffer.from(jsonl([kimiRow('u1', 10, at(DAY, 3)), kimiRow('u2', 90, at(DAY, 4))])) },
+  claude: { file: '.claude/projects/-Users-demo-app/a.jsonl', body: () => Buffer.from(jsonl([claudeRow('m1', 10, at(DAY, 3)), claudeRow('m2', 90, at(DAY, 4))])), nextDay: () => Buffer.from(jsonl([claudeRow('m3', 2, at('2026-11-13', 4))])) },
+  codex: { file: `.codex/sessions/2026/11/12/rollout-a-00000001-1111-2222-3333-444444444444.jsonl`, body: () => Buffer.from(jsonl([{ timestamp: at(DAY, 3), type: 'turn_context', payload: { model: 'gpt-6-astra', cwd: '/Users/demo/app' } }, codexCount(10, at(DAY, 3)), codexCount(100, at(DAY, 4))])), nextDay: () => Buffer.from(jsonl([codexCount(102, at('2026-11-13', 4))])) },
+  dsh: { file: '.dsh/sessions/--demo--/session-x/session.v3.jsonl.zstd', body: () => zstd([{ type: 'session', id: 'x', createdAt: Date.parse(at(DAY, 3)), cwd: '/Users/demo/app' }, dshRow(1, 10, at(DAY, 3)), dshRow(2, 90, at(DAY, 4))]), nextDay: () => zstd([dshRow(3, 2, at('2026-11-13', 4))]) },
+  agy: { file: '.gemini/antigravity-cli/brain/one/.system_generated/logs/transcript_full.jsonl', body: () => Buffer.from(jsonl([agyRow(1, 10, at(DAY, 3)), agyRow(2, 90, at(DAY, 4))])), nextDay: () => Buffer.from(jsonl([agyRow(3, 2, at('2026-11-13', 4))])) },
+  kimi: { file: '.kimi-code/sessions/p/s/agents/main/wire.jsonl', body: () => Buffer.from(jsonl([kimiRow('u1', 10, at(DAY, 3)), kimiRow('u2', 90, at(DAY, 4))])), nextDay: () => Buffer.from(jsonl([kimiRow('u3', 2, at('2026-11-13', 4))])) },
 }
 
 function put(file, body) {
@@ -55,7 +55,7 @@ afterEach(() => {
 })
 
 describe.each(Object.keys(SOURCES))('%s：补往期时正赶上这份记录还没写完', (source) => {
-  const { file, body } = SOURCES[source]
+  const { file, body, nextDay } = SOURCES[source]
 
   it('最后一条只写了一半：先给能看的数、不封账；写完以后重开，补回来再封账', async () => {
     const h = setup()
@@ -67,7 +67,9 @@ describe.each(Object.keys(SOURCES))('%s：补往期时正赶上这份记录还�
     expect(inputs(h.stored(DAY).sources[source])).toEqual([10])
     expect(h.stored(DAY).sources[source].complete).toBe(false)
     // 还没写进来的可能是这天的，也可能是再往后的：都等着
-    expect(h.stored('metadata').openDays).toEqual(expect.arrayContaining([DAY, '2026-11-13', '2026-12-22']))
+    expect(h.stored('metadata').waitingDays).toEqual(expect.arrayContaining([DAY, '2026-11-13']))
+    // 3.0.2 见到 openDays 会整天重扫，把别家封好的清掉：只放真要整天重算的
+    expect(h.stored('metadata').openDays).toEqual(['2026-12-22'])
     // 看得到、不转圈；页面来回问也不重扫
     const before = first.snapshot().scans
     expect(await first.getCalendar({ month: '2026-11' })).toMatchObject({ loading: false, days: { [DAY]: { status: 'ready', total: 10 } } })
@@ -81,14 +83,15 @@ describe.each(Object.keys(SOURCES))('%s：补往期时正赶上这份记录还�
     await again.fillHistory()
     expect(await totalOf(again)).toBe(100)
     expect(h.stored(DAY).sources[source]).toMatchObject({ status: 'ready', complete: true })
-    expect(h.stored('metadata').openDays).toEqual(['2026-12-22'])
+    expect(h.stored('metadata')).toMatchObject({ openDays: ['2026-12-22'] })
+    expect(h.stored('metadata').waitingDays).toBeUndefined()
   })
 
-  it('读完以后又接着写：一样不封账，五分钟后的刷新补上', async () => {
+  it.each([['只补这一天的', false], ['一次补进来的跨到了第二天', true]])('读完以后又接着写：一样不封账，五分钟后的刷新补上（%s）', async (_, crossing) => {
     const h = setup()
     const target = path.join(h.home, file)
-    const whole = body()
-    const oneRow = source === 'dsh' ? zstd([{ type: 'session', id: 'x', createdAt: Date.parse(at(DAY, 3)), cwd: '/Users/demo/app' }, dshRow(1, 10, at(DAY, 3))]).length : whole.lastIndexOf('\n', whole.length - 2) + 1
+    const whole = crossing ? Buffer.concat([body(), nextDay()]) : body()
+    const oneRow = source === 'dsh' ? zstd([{ type: 'session', id: 'x', createdAt: Date.parse(at(DAY, 3)), cwd: '/Users/demo/app' }, dshRow(1, 10, at(DAY, 3))]).length : whole.lastIndexOf('\n', body().length - 2) + 1
     const service = h.make({ earliestFn: async () => DAY })
     await service.bootstrap([])
     // 算到这天时正在同步：读完那一刻，又写进来后一半
@@ -196,8 +199,25 @@ describe('没写完的那天以后怎么补', () => {
     await service.bootstrap([])
     await service.fillHistory()
     expect(h.stored(DAY)).toBeNull()
-    expect(h.stored('metadata').openDays).toContain(DAY)
+    expect(h.stored('metadata').waitingDays).toContain(DAY)
   })
+})
+
+it('在旧版里打开过、「等着」的名单被它丢了：日文件上写着没写完，照样接着等', async () => {
+  const h = setup()
+  const whole = SOURCES.claude.body()
+  put(path.join(h.home, SOURCES.claude.file), whole.subarray(0, whole.length - 4))
+  await h.make().ensureRange(DAY, '2026-11-13')
+  const file = path.join(h.home, '.ai-workbench/source-daily-stats/metadata.json')
+  const { waitingDays, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  expect(waitingDays).toEqual([DAY])
+  fs.writeFileSync(file, JSON.stringify(rest))
+  put(path.join(h.home, SOURCES.claude.file), whole)
+  h.later(6)
+  const again = h.make({ earliestFn: async () => DAY })
+  await again.getCalendar({ month: '2026-11' })
+  await again.tick()
+  expect(await totalOf(again)).toBe(100)
 })
 
 describe('在扫描子进程里算', () => {

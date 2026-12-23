@@ -56,7 +56,8 @@ function writtenUntil(file, endOf = jsonlEnd) {
     const changed = now.mtimeMs !== file.mtimeMs || now.size !== file.size
     // 同步程序会把修改时间改回原来的，所以也看这份文件在本机上最后一次变动的时间
     if (!changed && Math.abs(Date.now() - Math.max(now.mtimeMs, now.ctimeMs)) > QUIET_MS) return null
-    const { cut, until } = endOf(file.path, now.size)
+    // 只认列目录时那么长的一段：后来写进来的没读到，拿它的时间会以为前面的都到齐了
+    const { cut, until } = endOf(file.path, file.size)
     return changed || cut ? until : undefined
   } catch {
     // 读完以后被清理了：不会再写，读到的就是全部

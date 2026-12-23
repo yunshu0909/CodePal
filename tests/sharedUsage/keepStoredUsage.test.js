@@ -98,7 +98,7 @@ describe('跨零点封昨天时', () => {
     h.go(NEXT)
     await h.service.tick()
     expect(h.inputs()).toEqual([3, 4])
-    expect(h.partition().kept).toBe(1)
+    expect(h.partition().kept).toBe(2)
   })
 
   it('封账那次读不出、后来又能读了，可日志已经少了：拿上次读成功的来补', async () => {
@@ -180,19 +180,85 @@ describe('看着像没了、其实没丢的，不能算两遍', () => {
     expect(h.entries.get(DAY).sources['crewdeck-claude']).toMatchObject({ status: 'missing', records: [] })
   })
 
-  it('Codex 是和前一条相减算的：前一份会话清掉以后重算会把前面的也算进来，用存下的', async () => {
-    const h = setup({ codex: [row(undefined, 3, '2026-11-30T15:40:00Z'), row(undefined, 4, '2026-11-30T15:50:00Z')] }, { source: 'codex' })
+  describe.each([['这一版存的', false], ['老版本存的（没有编号）', true]])('Codex 记的是一个会话的累计数，前一份文件清掉以后，后一份会把前面的也算进来（%s）', (_, legacy) => {
+    const codex = (session, input, time) => row(undefined, input, time, { model: 'gpt-6-astra', sessionKey: `codex:${session}` })
+    const seal = async (before, after) => {
+      const h = setup({ codex: before }, { source: 'codex' })
+      await h.service.tick()
+      if (legacy) for (const record of h.partition().records) delete record.id
+      h.logs.codex = after
+      h.go(NEXT)
+      await h.make().tick()
+      return h
+    }
+
+    it('后一份以前见过：用存下的', async () => {
+      const h = await seal([codex('s', 3, '2026-11-30T15:40:00Z'), codex('s', 4, '2026-11-30T15:50:00Z')], [codex('s', 7, '2026-11-30T15:50:00Z')])
+      expect(h.inputs()).toEqual([3, 4])
+    })
+
+    it('后一份第一次见：里面已经含了前面的，不再加一遍', async () => {
+      const h = await seal([codex('s', 30, '2026-11-30T15:50:00Z')], [codex('s', 70, '2026-11-30T15:59:00Z')])
+      expect(h.inputs()).toEqual([70])
+    })
+
+    it('后一份过了零点才有：含在新的一天里，昨天不再留', async () => {
+      const h = await seal([codex('s', 30, '2026-11-30T15:50:00Z')], [codex('s', 70, '2026-11-30T16:01:00Z')])
+      expect(h.inputs()).toEqual([])
+      expect(h.inputs('2026-12-01')).toEqual([70])
+    })
+
+    it('清掉的是另一个会话：留着，新的照加', async () => {
+      const h = await seal([codex('a', 77, '2026-11-30T15:50:00Z'), codex('b', 5, '2026-11-30T15:51:00Z')], [codex('b', 5, '2026-11-30T15:51:00Z'), codex('c', 9, '2026-11-30T15:59:00Z')])
+      expect(h.inputs()).toEqual([5, 9, 77])
+    })
+  })
+})
+
+describe('查是不是挪到了零点以后，没查成', () => {
+  const moved = async (failure, times) => {
+    const h = setup({ dsh: [A, row('s:1:2', 40, '2026-11-30T15:57:00Z')] }, { source: 'dsh' })
     await h.service.tick()
-    h.logs.codex = [row(undefined, 7, '2026-11-30T15:50:00Z')]
+    const before = structuredClone(h.entries.get(DAY))
+    h.logs.dsh = [A, row('s:1:2', 300, '2026-11-30T16:01:00Z')]
     h.go(NEXT)
+    let left = times
+    h.later = () => { if (left-- > 0) throw Object.assign(new Error('x'), failure) }
     await h.service.tick()
-    expect(h.inputs()).toEqual([3, 4])
+    return { h, before }
+  }
+  const settled = (h) => {
+    expect(h.inputs()).toEqual([77])
+    expect(h.partition().complete).toBe(true)
+    expect(h.inputs('2026-12-01')).toEqual([300])
+  }
+
+  it('子进程没了一次：换个新的再查，同一步只算一遍', async () => {
+    settled((await moved({ interrupted: true, code: 'USAGE_SCAN_WORKER_UNAVAILABLE' }, 1)).h)
+  })
+
+  it('换了还是没了：昨天存下的原样不动、不封账，下次接着算', async () => {
+    const { h, before } = await moved({ interrupted: true, code: 'USAGE_SCAN_WORKER_UNAVAILABLE' }, 2)
+    expect(h.entries.get(DAY)).toEqual(before)
+    expect(h.entries.get('metadata').openDays).toContain(DAY)
+    h.later = null
+    h.go('2026-11-30T16:09:00Z')
+    await h.make().tick()
+    settled(h)
+  })
+
+  it('读不出：记成没读成、留着上次的，不当成查过了没有；能读了再对一次', async () => {
+    const { h } = await moved({ code: 'EACCES' }, 1)
+    expect(h.partition()).toMatchObject({ status: 'failed', reason: 'EACCES', complete: false, lastSuccess: { records: [{ input: 77 }, { input: 40 }] } })
+    h.later = null
+    await h.service.getCalendar({ month: '2026-11', retryDate: DAY })
+    settled(h)
   })
 })
 
 describe('老版本存的没有编号', () => {
-  const upgraded = async (after) => {
-    const h = setup({ claude: [A, row('m', 40, '2026-11-30T15:57:59Z')] })
+  const upgraded = async (after, before = [A, row('m', 40, '2026-11-30T15:57:59Z')]) => {
+    const h = setup({ claude: before })
     await h.service.tick()
     for (const record of h.partition().records) delete record.id
     h.logs.claude = after
@@ -205,8 +271,30 @@ describe('老版本存的没有编号', () => {
     expect(await upgraded([A, row('m', 40, '2026-11-30T15:58:30Z')])).toEqual([40, 77])
   })
 
-  it('总数变少了：整份留着', async () => {
+  it('日志全没了：都留着', async () => {
     expect(await upgraded([])).toEqual([40, 77])
+  })
+
+  it.each([9, 100])('清掉一部分、又新用了 %i：没了的留着，新的照加', async (more) => {
+    expect(await upgraded([B, row('c', more, '2026-11-30T15:59:00Z')], [A, B])).toEqual([5, 77, more].sort((a, b) => a - b))
+  })
+
+  it('同一步过了零点才写最终数：昨天不留中间数', async () => {
+    expect(await upgraded([A, row('m', 300, '2026-11-30T16:01:00Z')])).toEqual([77])
+  })
+
+  it('过零点前先刷新过一次：清掉的那条往后也一直留着', async () => {
+    const h = setup({ claude: [A, B] })
+    await h.service.tick()
+    for (const record of h.partition().records) delete record.id
+    h.logs.claude = [B]
+    h.go('2026-11-30T15:58:30Z')
+    const service = h.make()
+    await service.tick()
+    h.logs.claude = [B, row('c', 100, '2026-11-30T15:59:00Z')]
+    h.go(NEXT)
+    await service.tick()
+    expect(h.inputs()).toEqual([5, 77, 100])
   })
 })
 

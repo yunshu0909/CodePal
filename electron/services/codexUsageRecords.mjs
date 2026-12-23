@@ -22,7 +22,7 @@ export function codexSessionIdOf(filePath) {
  * @param {Array<{path:string,lines:string[]}>} files - 日志文件
  * @param {Date} start - 含边界
  * @param {Date} end - 不含边界
- * @returns {Array<object>} 用量记录
+ * @returns {Array<object>} 用量记录；sessionKey 是哪个会话的：累计数按会话往下减，重扫时要按会话对
  */
 export function collectCodexUsageRecords(files, start, end) {
   return collectCodexUsageByFile(files, start, end).flat()
@@ -67,7 +67,7 @@ export function collectCodexUsageByFile(files, start, end) {
       const cache = Math.max(state.cache, Math.min(number(usage.cached_input_tokens), number(usage.input_tokens)))
       const addedCache = Math.min(input - state.input, cache - state.cache)
       const record = {
-        timestamp, model: state.model, project: state.project,
+        timestamp, model: state.model, project: state.project, sessionKey: `codex:${id}`,
         input: Math.max(0, input - state.input - addedCache),
         output: output - state.output, cacheRead: addedCache, cacheCreate: 0,
         ...(state.provider ? { provider: state.provider } : {}),

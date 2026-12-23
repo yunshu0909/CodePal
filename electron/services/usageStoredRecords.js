@@ -14,7 +14,7 @@ const totalOf = (records) => records.reduce((sum, record) => FIELDS.reduce((all,
  * @param {Array<object>} raw - 扫描结果
  * @param {number} startMs - 开始（含）
  * @param {number} endMs - 结束（不含）
- * @returns {Array<object>} 带 id：消息编号，没有的用时间
+ * @returns {Array<object>} 带 id：消息编号，没有的用会话编号，再没有用时间
  */
 function toStored(raw, startMs, endMs) {
   const records = []
@@ -23,7 +23,7 @@ function toStored(raw, startMs, endMs) {
     if (!(time >= startMs && time < endMs)) continue
     const timestamp = new Date(time).toISOString()
     const record = {
-      id: typeof r.messageId === 'string' && r.messageId ? r.messageId : timestamp,
+      id: [r.messageId, r.sessionKey].find((id) => typeof id === 'string' && id) || timestamp,
       timestamp,
       model: typeof r.model === 'string' ? r.model : 'unknown',
       project: typeof r.project === 'string' ? r.project : '未知项目',
@@ -38,37 +38,92 @@ function toStored(raw, startMs, endMs) {
   return records
 }
 
-/** 没有消息编号、拿时间当编号的 */
-const isTimeOnly = (record) => record.id === record.timestamp
+/** 认得出是谁的：有消息编号或会话编号，不是拿时间凑的 */
+const isNamed = (record) => record.id !== record.timestamp
+const timeOf = (record) => Date.parse(record.timestamp)
+const contentOf = (record) => [record.timestamp, record.model, ...FIELDS.map((field) => record[field])].join('|')
+/** 同一步先写中间数、后写最终数，隔不了这么久 */
+const SAME_STEP_MS = 300000
 
 /**
- * 重扫的结果和已经存下的合起来
+ * 老版本（3.0.2 和更早）存的没有编号：对着现在的日志认出各是谁的。认不出的就是日志里没了的，拿时间当编号
+ * @param {Array<object>} stored - 上次存下的
+ * @param {Array<object>} scanned - 这次扫到的
+ * @param {{others: Array<object>, later: Array<object>}} elsewhere - 别家这天的、自己这天以后的
+ * @returns {Array<object>} 都带编号
+ */
+function withNames(stored, scanned, { others, later }) {
+  const same = new Map()
+  for (const record of [...scanned, ...others, ...later]) {
+    const content = contentOf(record)
+    if (same.has(content)) same.get(content).push(record)
+    else same.set(content, [record])
+  }
+  const matched = new Map()
+  for (const record of stored) {
+    const found = record.id ? record : same.get(contentOf(record))?.shift()
+    if (found) matched.set(record, found)
+  }
+  // 数变大了的：同一步后来写了更全的一版；或者 Codex 前一份文件清掉了，后一份的第一条含着前面的累计
+  const taken = new Set(matched.values())
+  const sessions = new Set()
+  const grown = []
+  for (const record of [...scanned, ...later]) {
+    const isRunningTotal = record.id.startsWith('codex:')
+    if (!taken.has(record) && !sessions.has(record.id)) grown.push({ record, isRunningTotal, room: { ...record } })
+    if (isRunningTotal) sessions.add(record.id)
+  }
+  const findGrown = (record) => {
+    const index = grown.findIndex(({ record: next, isRunningTotal, room }) =>
+      next.project === record.project &&
+      timeOf(next) >= timeOf(record) &&
+      (isRunningTotal || (next.model === record.model && timeOf(next) - timeOf(record) <= SAME_STEP_MS)) &&
+      FIELDS.every((field) => room[field] >= record[field]))
+    if (index < 0) return null
+    const { record: next, isRunningTotal, room } = grown[index]
+    // 累计数能含着前面好几条；一步只对一条
+    if (isRunningTotal) for (const field of FIELDS) room[field] -= record[field]
+    else grown.splice(index, 1)
+    return next
+  }
+  return stored.map((record) => ({ ...record, id: (matched.get(record) || findGrown(record))?.id || record.timestamp }))
+}
+
+const byId = (records) => {
+  const groups = new Map()
+  for (const record of records) {
+    if (groups.has(record.id)) groups.get(record.id).push(record)
+    else groups.set(record.id, [record])
+  }
+  return groups
+}
+
+/**
+ * 重扫的结果和已经存下的合起来。同一个编号两边都有：用新的（会越写越全）；
+ * 可存下的条数更多、用量也不少，就是日志里少了几条，用存下的（Codex 一个会话一个编号，有很多条）
  * @param {Array<object>} stored - 上次读成功时存下的
  * @param {Array<object>} scanned - 这次扫到的（toStored 的结果）
- * @param {() => Promise<Set<string>>} [foundElsewhere] - 有存下的在这次结果里找不到时才问：哪些消息编号在别处找到了（不算没了）
- * @returns {Promise<{records: Array<object>, kept: number}>} kept：日志里已经没了、靠存下的留着的条数
+ * @param {() => Promise<{others: Array<object>, later: Array<object>}>} lookElsewhere - 有存下的在这次结果里找不到时才问：
+ *   别家这天读到的、自己这天以后的。在那边找到的不算没了
+ * @returns {Promise<{records: Array<object>, kept: number}>} kept：用了几条存下的
  */
-async function keepStored(stored, scanned, foundElsewhere) {
-  // 老版本存的没有编号，认不出谁是谁：总数真的变少了，才整份留着
-  if (stored.some((record) => !record.id)) {
-    return totalOf(scanned) < totalOf(stored) ? { records: stored, kept: stored.length } : { records: scanned, kept: 0 }
+async function keepStored(stored, scanned, lookElsewhere) {
+  if (!stored.length) return { records: scanned, kept: 0 }
+  const fresh = byId(scanned)
+  const contents = new Set(scanned.map(contentOf))
+  const isHere = (record) => (record.id ? fresh.has(record.id) || !isNamed(record) : contents.has(contentOf(record)))
+  const elsewhere = stored.every(isHere) ? { others: [], later: [] } : await lookElsewhere()
+  const moved = new Set([...elsewhere.others, ...elsewhere.later].filter(isNamed).map((record) => record.id))
+  const lost = []
+  const better = new Map()
+  for (const [id, before] of byId(withNames(stored, scanned, elsewhere))) {
+    const now = fresh.get(id)
+    if (!now) {
+      if (!moved.has(id)) lost.push(...before)
+    } else if (before.length > now.length && totalOf(before) >= totalOf(now)) better.set(id, before)
   }
-  const left = new Map()
-  for (const record of stored) {
-    if (left.has(record.id)) left.get(record.id).push(record)
-    else left.set(record.id, [record])
-  }
-  const before = scanned.map((record) => left.get(record.id)?.shift())
-  let lost = [...left.values()].flat()
-  if (foundElsewhere && lost.some((record) => !isTimeOnly(record))) {
-    const elsewhere = await foundElsewhere()
-    lost = lost.filter((record) => isTimeOnly(record) || !elsewhere.has(record.id))
-  }
-  if (!lost.length) return { records: scanned, kept: 0 }
-  // 有消息编号的会越写越全，用新的。只有时间的（Codex 是和前一条相减算出来的）用存下的：
-  // 前面的没了再算，这一条会把前面的也算进来
-  const records = scanned.map((record, i) => (before[i] && isTimeOnly(record) ? before[i] : record))
-  return { records: [...lost, ...records], kept: lost.length }
+  const kept = [...lost, ...[...better.values()].flat()]
+  return { records: [...kept, ...scanned.filter((record) => !better.has(record.id))], kept: kept.length }
 }
 
 /** 封账以后不再重扫，编号用不上了 */
