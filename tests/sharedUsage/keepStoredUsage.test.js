@@ -180,12 +180,11 @@ describe('看着像没了、其实没丢的，不能算两遍', () => {
     expect(h.entries.get(DAY).sources['crewdeck-claude']).toMatchObject({ status: 'missing', records: [] })
   })
 
-  describe.each([['这一版存的', false], ['老版本存的（没有编号）', true]])('Codex 记的是一个会话的累计数，前一份文件清掉以后，后一份会把前面的也算进来（%s）', (_, legacy) => {
+  describe('Codex 记的是一个会话的累计数，前一份文件清掉以后，后一份会把前面的也算进来', () => {
     const codex = (session, input, time) => row(undefined, input, time, { model: 'gpt-6-astra', sessionKey: `codex:${session}` })
     const seal = async (before, after) => {
       const h = setup({ codex: before }, { source: 'codex' })
       await h.service.tick()
-      if (legacy) for (const record of h.partition().records) delete record.id
       h.logs.codex = after
       h.go(NEXT)
       await h.make().tick()
@@ -213,6 +212,17 @@ describe('看着像没了、其实没丢的，不能算两遍', () => {
       expect(h.inputs()).toEqual([5, 9, 77])
     })
   })
+})
+
+it('整个目录都没了、又正好过零点：不去列已经没了的目录，留着存下的', async () => {
+  const h = setup({ claude: [A] })
+  await h.service.tick()
+  h.gone.add('claude')
+  h.later = () => { throw Object.assign(new Error('列不出'), { code: 'LOG_ENUMERATION_FAILED' }) }
+  h.go(NEXT)
+  await h.service.tick()
+  expect(h.partition()).toMatchObject({ status: 'ready', complete: true, kept: 1 })
+  expect(h.inputs()).toEqual([77])
 })
 
 describe('查是不是挪到了零点以后，没查成', () => {
@@ -256,45 +266,46 @@ describe('查是不是挪到了零点以后，没查成', () => {
   })
 })
 
-describe('老版本存的没有编号', () => {
-  const upgraded = async (after, before = [A, row('m', 40, '2026-11-30T15:57:59Z')]) => {
-    const h = setup({ claude: before })
+describe('3.0.2 存的没有编号，升级那天认不出谁是谁：照 3.0.2 的老办法用新扫到的，绝不多算', () => {
+  const upgraded = async (before, after, { source = 'claude', middle } = {}) => {
+    const h = setup({ [source]: before }, { source })
     await h.service.tick()
     for (const record of h.partition().records) delete record.id
-    h.logs.claude = after
-    h.go(NEXT)
-    await h.make().tick()
-    return h.inputs()
-  }
-
-  it('总数没变少就用新扫到的，不和存下的重复加', async () => {
-    expect(await upgraded([A, row('m', 40, '2026-11-30T15:58:30Z')])).toEqual([40, 77])
-  })
-
-  it('日志全没了：都留着', async () => {
-    expect(await upgraded([])).toEqual([40, 77])
-  })
-
-  it.each([9, 100])('清掉一部分、又新用了 %i：没了的留着，新的照加', async (more) => {
-    expect(await upgraded([B, row('c', more, '2026-11-30T15:59:00Z')], [A, B])).toEqual([5, 77, more].sort((a, b) => a - b))
-  })
-
-  it('同一步过了零点才写最终数：昨天不留中间数', async () => {
-    expect(await upgraded([A, row('m', 300, '2026-11-30T16:01:00Z')])).toEqual([77])
-  })
-
-  it('过零点前先刷新过一次：清掉的那条往后也一直留着', async () => {
-    const h = setup({ claude: [A, B] })
-    await h.service.tick()
-    for (const record of h.partition().records) delete record.id
-    h.logs.claude = [B]
-    h.go('2026-11-30T15:58:30Z')
     const service = h.make()
-    await service.tick()
-    h.logs.claude = [B, row('c', 100, '2026-11-30T15:59:00Z')]
+    if (middle) {
+      h.logs[source] = middle
+      h.go('2026-11-30T15:58:30Z')
+      await service.tick()
+    }
+    h.logs[source] = after
     h.go(NEXT)
     await service.tick()
-    expect(h.inputs()).toEqual([5, 77, 100])
+    return [h.inputs(), h.inputs('2026-12-01')]
+  }
+  const codex = (session, input, time, project) => row(undefined, input, time, { model: 'gpt-6-astra', sessionKey: `codex:${session}`, project })
+
+  it('什么都没清：一条不差', async () => {
+    expect(await upgraded([A, B], [A, B, row('c', 9, '2026-11-30T15:59:00Z')])).toEqual([[5, 9, 77], []])
+  })
+
+  it.each([['当天', '2026-11-30T15:59:00Z', [[300], []]], ['过了零点', '2026-11-30T16:01:00Z', [[], [300]]]])('同一步隔了好几分钟才写最终数（%s）：只算最终数', async (_, time, expected) => {
+    expect(await upgraded([row('s:1:2', 40, '2026-11-30T15:50:00Z')], [row('s:1:2', 300, time)], { source: 'dsh' })).toEqual(expected)
+  })
+
+  it('日志移走、封账前又原样放回来：只算一遍', async () => {
+    expect(await upgraded([A], [A], { middle: [] })).toEqual([[77], []])
+  })
+
+  it('Codex 同一个会话换了项目接着用：累计数里已经含了前面的', async () => {
+    expect(await upgraded([codex('s', 30, '2026-11-30T15:50:00Z', 'app')], [codex('s', 70, '2026-11-30T15:59:00Z', 'lib')], { source: 'codex' })).toEqual([[70], []])
+  })
+
+  it('代价：升级当天正好清掉过日志，清掉的那部分和 3.0.2 一样算不到', async () => {
+    expect(await upgraded([A, B], [B])).toEqual([[5], []])
+  })
+
+  it('升级后刷新过一次就有编号了：再清掉日志，一条不丢', async () => {
+    expect(await upgraded([A, B], [B], { middle: [A, B] })).toEqual([[5, 77], []])
   })
 })
 

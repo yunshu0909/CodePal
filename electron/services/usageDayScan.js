@@ -111,7 +111,7 @@ function createDayScan({ status, scan, isIsolated, onScan }) {
           // 改由另一家读到了（工具换了目录）
           others: scanned.filter((other) => other.id !== id).flatMap((other) => other.records),
           // 挪到了零点以后（先写中间数、后写最终数）
-          later: now > end ? toStored(await scanTwice(id, end, now, options), end.getTime(), now.getTime()) : [],
+          later: now > end && source.status !== 'missing' ? toStored(await scanTwice(id, end, now, options), end.getTime(), now.getTime()) : [],
         }))
         if (kept) Object.assign(source, { status: 'ready', records, kept })
         else source.records = records
