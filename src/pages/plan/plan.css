@@ -84,6 +84,7 @@
 .plan-page .plan-in--select select { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; font: inherit; color: var(--fg); outline: none; }
 .plan-page .plan-in.plan-busy { background: var(--card); box-shadow: none; }
 .plan-page .plan-in.plan-busy input, .plan-page .plan-in.plan-busy select { color: var(--fg-3); }
+.plan-page .plan-pop .np-pop-hint:not(.bad):not(.warn) { color: var(--fg-2); }
 .plan-page .plan-pop .np-pop-hint.plan-invalid-msg { margin-top: 6px; }
 .plan-page .plan-pop .np-pop-hint.plan-save-error { margin-top: 8px; }
 .plan-page .plan-pop-ft { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
