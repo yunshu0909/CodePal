@@ -192,8 +192,9 @@
 }
 
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:not(.btn--ghost):hover:not(:disabled) { background: var(--card); transform: none; }
-:is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { background: var(--blue); color: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 1px rgba(0, 0, 0, .08); }
+:is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { background: var(--blue-fg); color: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 1px rgba(0, 0, 0, .08); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary:hover:not(:disabled) { background: var(--blue-fg); }
+:root[data-theme="dark"] :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { color: var(--chrome); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--danger.btn--danger { background: var(--surface); color: var(--red-fg); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:disabled { opacity: .5; }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:focus { outline: none; }
