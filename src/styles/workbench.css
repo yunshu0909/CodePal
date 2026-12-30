@@ -42,7 +42,7 @@
 }
 
 .is-mac .sidebar {
-  background: transparent;
+  background: var(--chrome);
 }
 
 /**
@@ -252,7 +252,6 @@
 .appearance-settings { display: grid; gap: 10px; color: var(--fg); font-family: var(--font-np); }
 .appearance-settings label { font-size: 12px; font-weight: 600; }
 .appearance-settings select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--stroke); background: var(--surface); color: var(--fg); font: inherit; }
-:root[data-theme="dark"] .is-mac .sidebar { background: var(--chrome); }
 :root[data-theme="dark"] .nav-item.active { background: rgba(255,255,255,.12); }
 :root[data-theme="dark"] .sidebar { box-shadow: inset -1px 0 0 var(--stroke); }
 :root[data-theme="dark"] .page-shell--native > .page-shell__header { box-shadow: inset 0 -1px 0 var(--stroke); }
