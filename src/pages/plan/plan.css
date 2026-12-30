@@ -27,14 +27,14 @@
 .plan-page .plan-hero-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: nowrap; }
 .plan-page .plan-hero { flex: none; }
 .plan-page .plan-hero.na { color: var(--fg-4); }
-.plan-page .plan-hero.plan-dead { color: var(--fg-3); }
+.plan-page .plan-hero.plan-dead { color: var(--fg-2); }
 .plan-page .plan-when { font-family: var(--num); font-size: 12px; font-weight: 500; color: var(--fg-2); white-space: nowrap; }
 .plan-page .plan-back { flex: none; font-size: 12px !important; }
 .plan-page .plan-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plan-page .plan-ok { color: var(--green); font-weight: 600; }
 .plan-page .plan-warn { color: var(--orange-fg); font-weight: 600; }
 .plan-page .plan-hero-na { margin-top: 10px; }
-.plan-page .plan-hero-hint { max-width: 100%; }
+.plan-page .np-hero-hint.plan-hero-hint { max-width: 100%; color: var(--fg-2); }
 .plan-page .plan-missing-sub { margin-top: 2px; }
 .plan-page .plan-missing-row { margin-top: 10px; font-size: 12px; }
 .plan-page .plan-missing-st { font-size: 12px; font-weight: 500; white-space: normal; }
@@ -49,10 +49,10 @@
 .plan-page .plan-pbar { appearance: none; border: 0; background: transparent; padding: 2px 0; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 72px; gap: 4px; font: inherit; cursor: default; min-width: 0; width: 100%; }
 .plan-page .plan-pbar:hover .plan-pb i { opacity: .7; }
 .plan-page .plan-pbar:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.plan-page .plan-pbar .plan-pv { font-family: var(--num); font-size: 10.5px; font-weight: 500; color: var(--fg-3); line-height: 12px; white-space: nowrap; }
+.plan-page .plan-pbar .plan-pv { font-family: var(--num); font-size: 10.5px; font-weight: 500; color: var(--fg-2); line-height: 12px; white-space: nowrap; }
 .plan-page .plan-pbar .plan-pb { width: 10px; display: flex; align-items: flex-end; }
 .plan-page .plan-pbar .plan-pb i { display: block; width: 100%; border-radius: 3px; background: var(--blue); opacity: .3; }
-.plan-page .plan-pbar .plan-pl { font-size: 10.5px; color: var(--fg-3); line-height: 12px; white-space: nowrap; }
+.plan-page .plan-pbar .plan-pl { font-size: 10.5px; color: var(--fg-2); line-height: 12px; white-space: nowrap; }
 .plan-page .plan-pbar.on .plan-pv { color: var(--blue-fg); font-weight: 700; }
 .plan-page .plan-pbar.on .plan-pb i { opacity: 1; }
 .plan-page .plan-pbar.on .plan-pl { color: var(--fg); font-weight: 600; }
@@ -63,7 +63,7 @@
 .plan-page .plan-empty-icon { width: 36px; height: 36px; border-radius: 10px; margin-bottom: 6px; background: var(--ic-gray); }
 .plan-page .plan-empty-icon svg { width: 20px; height: 20px; }
 .plan-page .plan-empty-card b { font-size: 14px; font-weight: 700; }
-.plan-page .plan-empty-card p { margin: 0 0 8px; font-size: 12px; line-height: 16px; color: var(--fg-3); }
+.plan-page .plan-empty-card p { margin: 0 0 8px; font-size: 12px; line-height: 16px; color: var(--fg-2); }
 
 /* 锚点与弹层 */
 .plan-page .plan-add-anchor, .plan-page .plan-price-anchor, .plan-page .plan-assign-anchor { position: relative; display: inline-flex; }
@@ -76,7 +76,7 @@
 .plan-page .plan-pop-row .plan-in { width: 100%; min-width: 0; }
 .plan-page .plan-pop-row .plan-readonly { min-width: 0; font-size: 12px; line-height: 16px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-page .plan-price-pop .plan-readonly { padding: 0 2px; }
-.plan-page .plan-currency { flex: none; margin-right: 4px; color: var(--fg-3); font-weight: 500; }
+.plan-page .plan-currency { flex: none; margin-right: 4px; color: var(--fg-2); font-weight: 500; }
 .plan-page .plan-fee-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .plan-page .plan-pop-row .plan-fee-row .plan-currency-select { width: 110px; flex: none; padding: 0 4px; }
 .plan-page .plan-pop-row .plan-fee-row .plan-price-input { flex: 1; width: auto; min-width: 0; }
