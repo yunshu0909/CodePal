@@ -73,7 +73,7 @@
 
 /* 补价格弹层 */
 .uc-page .uc-price-pop {position:absolute;left:0;top:32px;z-index:30;width:300px;max-width:calc(100vw - 220px);padding:10px 12px 12px;text-align:left;white-space:normal;font-weight:400;cursor:default}
-.uc-page .uc-price-pop::before {content:"";position:absolute;top:-5px;left:calc(var(--uc-arrow-left, 273px) - 5px);width:10px;height:10px;background:#fff;transform:rotate(45deg);box-shadow:-.5px -.5px 0 rgba(0,0,0,.14)}
+.uc-page .uc-price-pop::before {content:"";position:absolute;top:-5px;left:calc(var(--uc-arrow-left, 273px) - 5px);width:10px;height:10px;background:var(--surface);transform:rotate(45deg);box-shadow:-.5px -.5px 0 rgba(0,0,0,.14)}
 .uc-page .uc-pop-title {font-size:12.5px;font-weight:600;line-height:16px}
 .uc-page .uc-price-model {margin-top:8px}
 .uc-page .uc-price-model-name {font-size:12px;font-weight:600;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

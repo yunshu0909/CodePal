@@ -42,6 +42,7 @@ dotenv.config({ path: ENV_FILE_PATH })
 
 const { installAppMenu, applyDevDockIcon } = require('./appMenu')
 const { registerAppUpdateHandlers } = require('./handlers/registerAppUpdateHandlers')
+const { registerAntigravityIntegrationHandlers } = require('./handlers/registerAntigravityIntegrationHandlers')
 const { registerUsageAggregationHandlers } = require('./handlers/registerUsageAggregationHandlers')
 const { setDshIsolatedRunner } = require('./services/usageLogScanService')
 const { createDshWorkerRunner } = require('./services/dshUsageWorkerClient')
@@ -339,3 +340,4 @@ registerUsageAggregationHandlers({
  * 供应商配置 IPC 已断接线隔离（见 _disabled/api-config/），token 不再过渲染层
  */
 registerNavigationGuardHandlers({ ipcMain, shell })
+registerAntigravityIntegrationHandlers({ ipcMain })

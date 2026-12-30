@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('usage-calendar:progress', listener)
   },
 
+  getAntigravityIntegrationStatus: () => ipcRenderer.invoke('antigravity-integration:status'),
+
   // V1.9.8 外链导航防护
 
   /**

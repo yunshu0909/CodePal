@@ -10,6 +10,7 @@ afterEach(() => {
   delete window.electronAPI
   delete window.__testApi
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 const TEMPLATES = [
@@ -933,6 +934,8 @@ it('审核2-5 读不出 / 全缺价的往期也能点柱看那期并回到本期
 })
 
 it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据没回来时显示骨架不闪 0', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const [y, m] = today.split('-').map(Number)
   const currentMonth = `${y}-${String(m).padStart(2, '0')}`
@@ -970,6 +973,7 @@ it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据
     }
   })
   expect(await within(card).findByText(/本期 11\.25 起已用 2M，折合约 \$8/)).toBeVisible()
+  vi.useRealTimers()
 })
 
 it('审核2-7 补价格保存后全页所有卡、本月用量和未归列表都重取', async () => {

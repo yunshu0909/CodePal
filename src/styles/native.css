@@ -26,7 +26,7 @@
   padding: 0;
   border-radius: 0;
   box-shadow: none;
-  background: #fff;
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -178,7 +178,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: var(--fg);
   box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
   font: inherit;
@@ -194,7 +194,7 @@
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:not(.btn--ghost):hover:not(:disabled) { background: var(--card); transform: none; }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { background: var(--blue); color: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 1px rgba(0, 0, 0, .08); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary:hover:not(:disabled) { background: var(--blue-fg); }
-:is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--danger.btn--danger { background: #fff; color: var(--red-fg); }
+:is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--danger.btn--danger { background: var(--surface); color: var(--red-fg); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:disabled { opacity: .5; }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:focus { outline: none; }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:not(.btn--ghost):focus-visible { box-shadow: 0 0 0 3px rgba(43, 127, 255, .25), 0 0 0 .5px var(--blue); }
@@ -238,7 +238,7 @@
 /* 弹层与菜单的外观；锚定位置、宽度由各页自己定 */
 :is(.page-shell--native, .np-scope) .np-pop {
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   color: var(--fg);
   box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 10px 30px rgba(0, 0, 0, .16);
   font-size: 12px;
@@ -252,7 +252,7 @@
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: var(--fg);
   box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .2);
   font-family: var(--num);
@@ -393,7 +393,7 @@
 :is(.page-shell--native, .np-scope) .np-sf svg { flex: none; width: 11px; height: 11px; fill: none; stroke: var(--fg-3); stroke-width: 1.6; stroke-linecap: round; }
 :is(.page-shell--native, .np-scope) .np-sf input { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; outline: none; }
 :is(.page-shell--native, .np-scope) .np-sf input::placeholder { color: var(--fg-4); }
-:is(.page-shell--native, .np-scope) .np-sf:focus-within { background: #fff; box-shadow: 0 0 0 3px rgba(43, 127, 255, .25), inset 0 0 0 .5px var(--blue); }
+:is(.page-shell--native, .np-scope) .np-sf:focus-within { background: var(--surface); box-shadow: 0 0 0 3px rgba(43, 127, 255, .25), inset 0 0 0 .5px var(--blue); }
 :is(.page-shell--native, .np-scope) .np-sf-clear {
   flex: none; width: 13px; height: 13px; margin-left: auto; padding: 0; border: 0; border-radius: 50%;
   background: var(--fg-4); color: #fff; font-size: 11px; line-height: 13px; text-align: center; cursor: default;
@@ -401,7 +401,7 @@
 /* 弹出按钮：高 24、最小宽 128、白底描边一层投影；右侧下箭头 */
 :is(.page-shell--native, .np-scope) .np-popbtn {
   appearance: none; display: inline-flex; align-items: center; gap: 7px; flex: none; height: 24px; min-width: 128px; padding: 0 6px 0 8px;
-  border: 0; border-radius: 6px; background: #fff; color: var(--fg); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
+  border: 0; border-radius: 6px; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
   font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: default;
 }
 :is(.page-shell--native, .np-scope) .np-popbtn .chev { margin-left: auto; width: 10px; height: 10px; fill: none; stroke: var(--fg-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -410,7 +410,7 @@
 :is(.page-shell--native, .np-scope) .np-popbtn[aria-expanded="true"] { box-shadow: 0 0 0 3px rgba(43, 127, 255, .25), 0 0 0 .5px var(--blue); }
 /* 下拉菜单：弹层材质、内边距 5；项两行（名称 + 说明），右侧打勾；悬停整项蓝底白字。位置、宽度由页面定 */
 :is(.page-shell--native, .np-scope) .np-menu {
-  position: absolute; z-index: 5; padding: 5px; border-radius: 10px; background: #fff;
+  position: absolute; z-index: 5; padding: 5px; border-radius: 10px; background: var(--surface);
   box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 10px 30px rgba(0, 0, 0, .16);
 }
 :is(.page-shell--native, .np-scope) .np-mitem {
@@ -501,7 +501,7 @@
 /* 带小三角的弹层：三角默认在右上、离右 22；锚在左边的弹层由页面把三角挪到左边 */
 :is(.page-shell--native, .np-scope) .np-pop.np-pop--arrow::before {
   content: ""; position: absolute; top: -5px; right: 22px; width: 10px; height: 10px;
-  background: #fff; transform: rotate(45deg); box-shadow: -.5px -.5px 0 rgba(0, 0, 0, .14);
+  background: var(--surface); transform: rotate(45deg); box-shadow: -.5px -.5px 0 rgba(0, 0, 0, .14);
 }
 /* 弹层标题与提示（提示默认弱灰，.bad 红、.warn 橙） */
 :is(.page-shell--native, .np-scope) .np-pop-title { font-size: 12.5px; font-weight: 600; }
@@ -612,7 +612,7 @@
 :is(.page-shell--native, .np-scope) .np-doc.np-doc li.task-list-item { position: relative; margin-left: 0; padding-left: 24px; list-style: none; }
 :is(.page-shell--native, .np-scope) .np-doc.np-doc input[type="checkbox"] {
   appearance: none; position: absolute; left: 0; top: 3px; width: 14px; height: 14px; margin: 0; border-radius: 4px;
-  background: #fff; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .2); opacity: 1;
+  background: var(--surface); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .2); opacity: 1;
 }
 :is(.page-shell--native, .np-scope) .np-doc.np-doc input[type="checkbox"]:checked { background: var(--blue); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .15); }
 :is(.page-shell--native, .np-scope) .np-doc.np-doc input[type="checkbox"]:checked::after {
@@ -628,7 +628,7 @@
   bottom: -20px;
   margin: 12px -20px -20px;
   padding: 10px 20px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: inset 0 .5px 0 rgba(0, 0, 0, .12);
   display: flex;
   align-items: center;
