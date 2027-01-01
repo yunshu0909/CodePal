@@ -15,6 +15,7 @@
   /* ══ Native+（新样式）══════════════════════════════════
      规则见 docs/design-operating-system.md 第 3 章 */
   --chrome: #f2f2f5; --card: #f2f2f7; --surface: #fff; --stroke: rgba(0, 0, 0, .12);
+  --edge: rgba(0, 0, 0, .14); --edge-primary: rgba(0, 0, 0, .1); --edge-input: rgba(0, 0, 0, .2); --edge-soft: rgba(0, 0, 0, .08);
   --fg: #1d1d1f; --fg-2: #6e6e73; --fg-3: #8e8e93; --fg-4: #aeaeb2;
   --blue: #2b7fff; --blue-fg: #0a66e8; --blue-bg: #e9f1ff;
   --green: #30a14e; --green-bg: #e8f6eb;
@@ -123,6 +124,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --chrome: #1b1c20; --card: #26282e; --surface: #202127; --stroke: rgba(255, 255, 255, .14);
+  --edge: rgba(255, 255, 255, .22); --edge-primary: rgba(255, 255, 255, .18); --edge-input: rgba(255, 255, 255, .28); --edge-soft: rgba(255, 255, 255, .12);
   --fg: #f0f1f5; --fg-2: #b2b6c0; --fg-3: #989eaa; --fg-4: #7f8693;
   --blue: #69a7ff; --blue-fg: #8dbaff; --blue-bg: #253651;
   --green: #67d38d; --green-bg: #20382c;

@@ -20,20 +20,18 @@ import Button from './Button/Button'
 import Modal from './Modal/Modal'
 import AboutDialog from './brand/AboutDialog'
 import UpdateDialog from './brand/UpdateDialog'
+import {
+  applyFont,
+  applyTheme,
+  readAppearance,
+  readFont,
+  saveAppearance,
+  saveFont,
+  setMainAppearance,
+} from '../store/appearance'
 import './brand/brand.css'
 
 /** 是否 macOS（渲染时读，测试可以换 userAgent） */
-const APPEARANCE_KEY = 'codepal-appearance'
-const FONT_KEY = 'codepal-font'
-const APPEARANCES = ['system', 'light', 'dark']
-const FONTS = { system: '', rounded: 'ui-rounded, "SF Pro Rounded", sans-serif', classic: 'Georgia, "Songti SC", serif', mono: 'ui-monospace, "SF Mono", Menlo, monospace' }
-const storedChoice = (key, choices, fallback) => {
-  try {
-    const value = localStorage.getItem(key)
-    return choices.includes(value) ? value : fallback
-  } catch { return fallback }
-}
-
 const isMac = () => typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.test(navigator.userAgent)
 
 /**
@@ -49,31 +47,38 @@ const isMac = () => typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.tes
 function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, onDownloadUpdate }) {
   // 关于 / 新版本两个对话框；同一时间只开一个
   const [dialog, setDialog] = useState(null)
-  const [appearance, setAppearance] = useState(() => storedChoice(APPEARANCE_KEY, APPEARANCES, 'system'))
-  const [font, setFont] = useState(() => storedChoice(FONT_KEY, Object.keys(FONTS), 'system'))
+  const [appearance, setAppearance] = useState(readAppearance)
+  const [font, setFont] = useState(readFont)
 
   useEffect(() => {
     const query = window.matchMedia?.('(prefers-color-scheme: dark)')
-    const apply = () => {
-      document.documentElement.dataset.theme = appearance === 'system' ? (query?.matches ? 'dark' : 'light') : appearance
+    let active = true
+    const apply = () => { if (active) applyTheme(appearance, query) }
+    // 锁定模式不依赖 prefers-color-scheme，立即应用并同步主进程；跟随系统先等主进程改回 themeSource，再按真实系统明暗应用
+    if (appearance === 'system' && typeof window.electronAPI?.setAppearanceMode === 'function') {
+      setMainAppearance(appearance).then(apply)
+    } else {
+      setMainAppearance(appearance)
+      apply()
     }
-    apply()
     if (appearance === 'system') query?.addEventListener?.('change', apply)
-    return () => { query?.removeEventListener?.('change', apply) }
+    return () => {
+      active = false
+      query?.removeEventListener?.('change', apply)
+    }
   }, [appearance])
 
   useEffect(() => {
-    if (FONTS[font]) document.documentElement.style.setProperty('--font-np', FONTS[font])
-    else document.documentElement.style.removeProperty('--font-np')
+    applyFont(font)
   }, [font])
 
   const changeAppearance = (value) => {
     setAppearance(value)
-    localStorage.setItem(APPEARANCE_KEY, value)
+    saveAppearance(value)
   }
   const changeFont = (value) => {
     setFont(value)
-    localStorage.setItem(FONT_KEY, value)
+    saveFont(value)
   }
   const update = appUpdate || {}
   const version = pkg.version

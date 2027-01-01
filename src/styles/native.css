@@ -43,7 +43,7 @@
   padding: 0 16px;
   margin: 0;
   background: var(--chrome);
-  box-shadow: inset 0 -.5px 0 rgba(0, 0, 0, .12);
+  box-shadow: inset 0 -.5px 0 var(--stroke);
   align-items: center;
   flex-shrink: 0;
 }
@@ -180,7 +180,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--fg);
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
+  box-shadow: 0 0 0 .5px var(--edge), 0 1px 1px rgba(0, 0, 0, .06);
   font: inherit;
   font-family: var(--font-np);
   font-size: 11.5px;
@@ -192,7 +192,7 @@
 }
 
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn:not(.btn--ghost):hover:not(:disabled) { background: var(--card); transform: none; }
-:is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { background: var(--blue-fg); color: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 1px rgba(0, 0, 0, .08); }
+:is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { background: var(--blue-fg); color: #fff; box-shadow: 0 0 0 .5px var(--edge-primary), 0 1px 1px rgba(0, 0, 0, .08); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary:hover:not(:disabled) { background: var(--blue-fg); }
 :root[data-theme="dark"] :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--primary.btn--primary { color: var(--chrome); }
 :is(.page-shell--native, .np-scope, .modal-panel) .btn.btn--danger.btn--danger { background: var(--surface); color: var(--red-fg); }
@@ -241,7 +241,7 @@
   border-radius: 10px;
   background: var(--surface);
   color: var(--fg);
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 10px 30px rgba(0, 0, 0, .16);
+  box-shadow: 0 0 0 .5px var(--edge), 0 10px 30px rgba(0, 0, 0, .16);
   font-size: 12px;
 }
 
@@ -255,7 +255,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--fg);
-  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .2);
+  box-shadow: inset 0 0 0 .5px var(--edge-input);
   font-family: var(--num);
   font-weight: 600;
   outline: none;
@@ -402,7 +402,7 @@
 /* 弹出按钮：高 24、最小宽 128、白底描边一层投影；右侧下箭头 */
 :is(.page-shell--native, .np-scope) .np-popbtn {
   appearance: none; display: inline-flex; align-items: center; gap: 7px; flex: none; height: 24px; min-width: 128px; padding: 0 6px 0 8px;
-  border: 0; border-radius: 6px; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
+  border: 0; border-radius: 6px; background: var(--surface); color: var(--fg); box-shadow: 0 0 0 .5px var(--edge), 0 1px 1px rgba(0, 0, 0, .06);
   font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: default;
 }
 :is(.page-shell--native, .np-scope) .np-popbtn .chev { margin-left: auto; width: 10px; height: 10px; fill: none; stroke: var(--fg-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -412,7 +412,7 @@
 /* 下拉菜单：弹层材质、内边距 5；项两行（名称 + 说明），右侧打勾；悬停整项蓝底白字。位置、宽度由页面定 */
 :is(.page-shell--native, .np-scope) .np-menu {
   position: absolute; z-index: 5; padding: 5px; border-radius: 10px; background: var(--surface);
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 10px 30px rgba(0, 0, 0, .16);
+  box-shadow: 0 0 0 .5px var(--edge), 0 10px 30px rgba(0, 0, 0, .16);
 }
 :is(.page-shell--native, .np-scope) .np-mitem {
   /* 照样式包 .mitem：左侧留 16 宽的图标 / 勾号位（8 + 16 + 8 = 32 起排文字），右侧 12 放 ✓ */
@@ -502,7 +502,7 @@
 /* 带小三角的弹层：三角默认在右上、离右 22；锚在左边的弹层由页面把三角挪到左边 */
 :is(.page-shell--native, .np-scope) .np-pop.np-pop--arrow::before {
   content: ""; position: absolute; top: -5px; right: 22px; width: 10px; height: 10px;
-  background: var(--surface); transform: rotate(45deg); box-shadow: -.5px -.5px 0 rgba(0, 0, 0, .14);
+  background: var(--surface); transform: rotate(45deg); box-shadow: -.5px -.5px 0 var(--edge);
 }
 /* 弹层标题与提示（提示默认弱灰，.bad 红、.warn 橙） */
 :is(.page-shell--native, .np-scope) .np-pop-title { font-size: 12.5px; font-weight: 600; }

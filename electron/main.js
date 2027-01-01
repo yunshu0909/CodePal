@@ -8,7 +8,7 @@
  * @module electron/main
  */
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, nativeTheme } = require('electron')
 const path = require('path')
 const Store = require('electron-store').default
 const os = require('os')
@@ -42,6 +42,7 @@ dotenv.config({ path: ENV_FILE_PATH })
 
 const { installAppMenu, applyDevDockIcon } = require('./appMenu')
 const { registerAppUpdateHandlers } = require('./handlers/registerAppUpdateHandlers')
+const { registerAppearanceHandlers } = require('./handlers/registerAppearanceHandlers')
 const { registerUsageAggregationHandlers } = require('./handlers/registerUsageAggregationHandlers')
 const { setDshIsolatedRunner } = require('./services/usageLogScanService')
 const { createDshWorkerRunner } = require('./services/dshUsageWorkerClient')
@@ -339,3 +340,4 @@ registerUsageAggregationHandlers({
  * 供应商配置 IPC 已断接线隔离（见 _disabled/api-config/），token 不再过渲染层
  */
 registerNavigationGuardHandlers({ ipcMain, shell })
+registerAppearanceHandlers({ ipcMain, nativeTheme })

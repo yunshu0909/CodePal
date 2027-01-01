@@ -39,7 +39,7 @@
 .segmented__item.is-selected {
   background: var(--surface);
   font-weight: 500;
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
+  box-shadow: 0 0 0 .5px var(--edge), 0 1px 1px rgba(0, 0, 0, .06);
 }
 
 .segmented__item:focus {

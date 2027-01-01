@@ -15,6 +15,10 @@ import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import './styles/design-tokens.css'
 import './styles/index.css'
+import { applyInitialAppearance } from './store/appearance'
+
+// React 第一次渲染前先应用已存的显示模式和字体，避免先画一帧默认浅色
+applyInitialAppearance()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

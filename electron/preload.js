@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('usage-calendar:progress', listener)
   },
 
+  setAppearanceMode: (mode) => ipcRenderer.invoke('appearance:set-mode', mode),
+
   // V1.9.8 外链导航防护
 
   /**
