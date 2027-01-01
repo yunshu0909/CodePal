@@ -17,8 +17,18 @@ import pkg from '../../package.json'
 import brandLogo from '../assets/codepal-logo.png'
 import { SIDEBAR_ICONS } from './sidebarIcons'
 import Button from './Button/Button'
+import Modal from './Modal/Modal'
 import AboutDialog from './brand/AboutDialog'
 import UpdateDialog from './brand/UpdateDialog'
+import {
+  applyFont,
+  applyTheme,
+  readAppearance,
+  readFont,
+  saveAppearance,
+  saveFont,
+  setMainAppearance,
+} from '../store/appearance'
 import './brand/brand.css'
 
 /** 是否 macOS（渲染时读，测试可以换 userAgent） */
@@ -37,6 +47,39 @@ const isMac = () => typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.tes
 function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, onDownloadUpdate }) {
   // 关于 / 新版本两个对话框；同一时间只开一个
   const [dialog, setDialog] = useState(null)
+  const [appearance, setAppearance] = useState(readAppearance)
+  const [font, setFont] = useState(readFont)
+
+  useEffect(() => {
+    const query = window.matchMedia?.('(prefers-color-scheme: dark)')
+    let active = true
+    const apply = () => { if (active) applyTheme(appearance, query) }
+    // 锁定模式不依赖 prefers-color-scheme，立即应用并同步主进程；跟随系统先等主进程改回 themeSource，再按真实系统明暗应用
+    if (appearance === 'system' && typeof window.electronAPI?.setAppearanceMode === 'function') {
+      setMainAppearance(appearance).then(apply)
+    } else {
+      setMainAppearance(appearance)
+      apply()
+    }
+    if (appearance === 'system') query?.addEventListener?.('change', apply)
+    return () => {
+      active = false
+      query?.removeEventListener?.('change', apply)
+    }
+  }, [appearance])
+
+  useEffect(() => {
+    applyFont(font)
+  }, [font])
+
+  const changeAppearance = (value) => {
+    setAppearance(value)
+    saveAppearance(value)
+  }
+  const changeFont = (value) => {
+    setFont(value)
+    saveFont(value)
+  }
   const update = appUpdate || {}
   const version = pkg.version
 
@@ -110,6 +153,10 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
           ))}
         </nav>
 
+        <button type="button" className="sidebar-settings" onClick={() => setDialog('appearance')}>
+          <span aria-hidden="true">◐</span> 外观设置
+        </button>
+
         {/* 底部：平时空着；有新版时出一张新版卡 */}
         {update.hasUpdate && (
           <div className="brand-update-card np-scope">
@@ -127,6 +174,23 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
         </main>
       </div>
 
+      <Modal open={dialog === 'appearance'} onClose={() => setDialog(null)} title="外观设置" size="sm">
+        <div className="appearance-settings">
+          <label htmlFor="appearance-mode">显示模式</label>
+          <select id="appearance-mode" value={appearance} onChange={(event) => changeAppearance(event.target.value)}>
+            <option value="system">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+          <label htmlFor="appearance-font">界面字体</label>
+          <select id="appearance-font" value={font} onChange={(event) => changeFont(event.target.value)}>
+            <option value="system">系统默认</option>
+            <option value="rounded">圆润无衬线</option>
+            <option value="classic">经典衬线</option>
+            <option value="mono">等宽字体</option>
+          </select>
+        </div>
+      </Modal>
       <AboutDialog
         open={dialog === 'about'}
         onClose={() => setDialog(null)}

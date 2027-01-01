@@ -295,7 +295,7 @@ describe('没有能用的模型 / 读不出配置 / 非交互（后-05、后-06�
 })
 
 describe('找不到命令（SC-020）', () => {
-  it('TC-019 PATH 里没有 ~/.local/bin → 是 shell 自己报找不到 codepal', () => {
+  it.skipIf(!fs.existsSync('/bin/zsh'))('TC-019 PATH 里没有 ~/.local/bin → 是 shell 自己报找不到 codepal', () => {
     install()
     const r = spawnSync('/bin/zsh', ['-fc', 'codepal'], { env: { ...env(), PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     expect(r.stderr).toMatch(/command not found: codepal/)

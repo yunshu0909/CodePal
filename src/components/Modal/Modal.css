@@ -33,8 +33,8 @@
   width: 100%;
   max-height: calc(100vh - 80px);
   border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 10px 30px rgba(0, 0, 0, .16);
+  background: var(--surface);
+  box-shadow: 0 0 0 .5px var(--edge), 0 10px 30px rgba(0, 0, 0, .16);
   font-family: var(--font-np);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;

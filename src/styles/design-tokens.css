@@ -14,12 +14,13 @@
 :root {
   /* ══ Native+（新样式）══════════════════════════════════
      规则见 docs/design-operating-system.md 第 3 章 */
-  --chrome: #f2f2f5; --card: #f2f2f7;
+  --chrome: #f2f2f5; --card: #f2f2f7; --surface: #fff; --stroke: rgba(0, 0, 0, .12);
+  --edge: rgba(0, 0, 0, .14); --edge-primary: rgba(0, 0, 0, .1); --edge-input: rgba(0, 0, 0, .2); --edge-soft: rgba(0, 0, 0, .08);
   --fg: #1d1d1f; --fg-2: #6e6e73; --fg-3: #8e8e93; --fg-4: #aeaeb2;
   --blue: #2b7fff; --blue-fg: #0a66e8; --blue-bg: #e9f1ff;
   --green: #30a14e; --green-bg: #e8f6eb;
   --purple: #8e4ee6; --purple-fg: #6a2fc4; --purple-bg: #f1e8fd;
-  --orange-fg: #c46a00; --orange-bg: #fff3e0; --red-fg: #d93025; --red-bg: #fdecec;
+  --orange-fg: #c46a00; --orange-bg: #fff3e0; --red-fg: #b62d23; --red-bg: #fdecec;
   --track: #e2e2e7; --hair: rgba(0, 0, 0, .07);
   --m0: #2b7fff; --m1: #8e4ee6; --m2: #30a14e; --m3: #ff9500; --m4: #32ade6; --m5: #ff2d55;
   --tool-claude: #d97757; --tool-codex: #10a37f;
@@ -118,4 +119,21 @@
 
   /* ── Transition ─────────────────────────────────────── */
   --transition-fast: 150ms ease;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --chrome: #1b1c20; --card: #26282e; --surface: #202127; --stroke: rgba(255, 255, 255, .14);
+  --edge: rgba(255, 255, 255, .22); --edge-primary: rgba(255, 255, 255, .18); --edge-input: rgba(255, 255, 255, .28); --edge-soft: rgba(255, 255, 255, .12);
+  --fg: #f0f1f5; --fg-2: #b2b6c0; --fg-3: #989eaa; --fg-4: #7f8693;
+  --blue: #69a7ff; --blue-fg: #8dbaff; --blue-bg: #253651;
+  --green: #67d38d; --green-bg: #20382c;
+  --purple: #ba92f4; --purple-fg: #c5a5f7; --purple-bg: #362b46;
+  --orange-fg: #f1ad55; --orange-bg: #443525; --red-fg: #ff8c88; --red-bg: #452b30;
+  --track: #43464e; --hair: rgba(255, 255, 255, .12);
+  --text-primary: var(--fg); --text-secondary: var(--fg-2); --text-tertiary: var(--fg-3);
+  --bg-base: var(--surface); --bg-subtle: var(--card); --bg-muted: var(--chrome);
+  --bg-titlebar: var(--chrome); --bg-content: var(--surface); --bg-sidebar: var(--chrome);
+  --border-light: var(--hair); --border-default: var(--stroke); --border-strong: #555b66;
+  --color-primary: var(--blue-fg); --color-primary-light: var(--blue-bg);
 }

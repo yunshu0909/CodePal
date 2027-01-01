@@ -10,6 +10,7 @@ afterEach(() => {
   delete window.electronAPI
   delete window.__testApi
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 const TEMPLATES = [
@@ -933,6 +934,8 @@ it('审核2-5 读不出 / 全缺价的往期也能点柱看那期并回到本期
 })
 
 it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据没回来时显示骨架不闪 0', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const [y, m] = today.split('-').map(Number)
   const currentMonth = `${y}-${String(m).padStart(2, '0')}`
@@ -970,6 +973,7 @@ it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据
     }
   })
   expect(await within(card).findByText(/本期 11\.25 起已用 2M，折合约 \$8/)).toBeVisible()
+  vi.useRealTimers()
 })
 
 it('审核2-7 补价格保存后全页所有卡、本月用量和未归列表都重取', async () => {
@@ -1092,6 +1096,8 @@ it('复审-空态添加订阅第二步失败：从空态切到有卡时弹层不
 })
 
 it('3.0.2 没填订阅费卡本期起点在本月：只取本月日历一次', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const currentMonth = today.slice(0, 7)
   const setup = makeApi({
@@ -1107,9 +1113,12 @@ it('3.0.2 没填订阅费卡本期起点在本月：只取本月日历一次', a
   await act(async () => {})
   expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(1)
   expect(setup.api.aggregateUsageCalendar.mock.calls[0][0]).toMatchObject({ month: currentMonth })
+  vi.useRealTimers()
 })
 
 it('3.0.2 没填订阅费卡本期起点在上月：取本月和上月各一次', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const [y, m] = today.split('-').map(Number)
   const currentMonth = `${y}-${String(m).padStart(2, '0')}`
@@ -1129,9 +1138,12 @@ it('3.0.2 没填订阅费卡本期起点在上月：取本月和上月各一次'
   expect(setup.api.aggregateUsageCalendar).toHaveBeenCalledTimes(2)
   // 先取本月，确认本期起点在上月后再补取上月
   expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month)).toEqual([currentMonth, prevMonth])
+  vi.useRealTimers()
 })
 
 it('3.0.2 返工 1-7：一张付费卡一直统计中，没填订阅费卡照常取本月并显示用量', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const currentMonth = today.slice(0, 7)
   const calendar = {
@@ -1168,9 +1180,12 @@ it('3.0.2 返工 1-7：一张付费卡一直统计中，没填订阅费卡照常
   await act(async () => {})
   expect(setup.api.aggregateUsageCalendar.mock.calls.map(([params]) => params.month)).toEqual([currentMonth])
   expect(cardOf('Claude Max')).toHaveClass('plan-sk')
+  vi.useRealTimers()
 })
 
 it('3.0.2 返工2 1-5②：上月读失败不拖累只需本月的卡，Codex 照常 1M→2M，Claude 显示读不出', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const currentMonth = today.slice(0, 7)
   const [y, m] = today.split('-').map(Number)
@@ -1218,9 +1233,12 @@ it('3.0.2 返工2 1-5②：上月读失败不拖累只需本月的卡，Codex �
   })
   expect(await within(codex).findByText(/本月已用 2M/)).toBeVisible()
   expect(within(claude).getByText('读不出')).toBeVisible()
+  vi.useRealTimers()
 })
 
 it('3.0.2 返工2 1-5①：日历 ready 但相关来源失败了，Codex 卡显示读不出不是 0', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
   const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
   const currentMonth = today.slice(0, 7)
   const tokens = { input: 1_000_000, output: 0, cacheRead: 0, cacheCreate: 0, total: 1_000_000 }
@@ -1249,4 +1267,5 @@ it('3.0.2 返工2 1-5①：日历 ready 但相关来源失败了，Codex 卡显�
   expect(within(card).getByText(/Codex 的记录读不出/)).toBeVisible()
   expect(within(card).getByRole('button', { name: '重试' })).toBeVisible()
   expect(within(card).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+  vi.useRealTimers()
 })

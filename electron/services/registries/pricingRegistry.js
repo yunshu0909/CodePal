@@ -26,7 +26,7 @@ const { loadPackagedJson } = require('./loadPackagedJson')
 const HARDCODED_PRICING_FALLBACK = Object.freeze({
   version: 'hardcoded-fallback',
   updatedAt: null,
-  exchangeRate: 6.706,
+  exchangeRate: 6.7017,
   // 别名 → canonical：同一上游模型在不同客户端 / 版本里写成不同 id 时归一
   // （keys 与 canonical 都写成 normalizeModelKey 之后的形式）
   aliases: {
@@ -42,6 +42,8 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
   // 和 src/config/pricing.json 的 models 逐项一致（含 history 历史价），顺序也一样。
   // tests/plan/pricingFallbackSync.test.js 守着：改了 pricing.json 就把同样的改动抄到这里。
   models: {
+    'claude-opus-5-6': {"displayName": "Claude Opus 5.6", "input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5},
+    'claude-sonnet-5-6': {"displayName": "Claude Sonnet 5.6", "input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5},
     'gpt-6-1-terra': { displayName: 'GPT-6.1 Terra', input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
     'claude-fable-5-2': { displayName: 'Claude Fable 5.2', input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
     'claude-mythos-5-2': { displayName: 'Claude Mythos 5.2', input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
@@ -80,12 +82,12 @@ const HARDCODED_PRICING_FALLBACK = Object.freeze({
     'kimi-k3': { displayName: 'Kimi K3', input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
     'kimi-k2-5': { displayName: 'Kimi K2.5', input: 0.6, output: 3, cacheRead: 0.15, cacheWrite: 0 },
     'kimi-for-coding': { displayName: 'Kimi for Coding', input: 0.6, output: 3, cacheRead: 0.15, cacheWrite: 0 },
-    'deepseek-v4-1-flash': { displayName: 'DeepSeek V4.1 Flash', input: 0.14912, output: 0.596481, cacheRead: 0.002982, cacheWrite: 0.14912, history: [{ until: '2026-12-20', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 }] },
-    'deepseek-v4-flash-vision-exp': { displayName: 'DeepSeek V4 Flash (Vision)', input: 0.14912, output: 0.596481, cacheRead: 0.002982, cacheWrite: 0.14912, history: [{ until: '2026-12-20', input: 0.148692, output: 0.594769, cacheRead: 0.002974, cacheWrite: 0.148692 }] },
-    'deepseek-v4-pro': { displayName: 'DeepSeek V4 Pro', input: 0.671041, output: 2.013123, cacheRead: 0.022368, cacheWrite: 0.671041, history: [{ until: '2026-12-20', input: 0.669115, output: 2.007345, cacheRead: 0.022304, cacheWrite: 0.669115 }] },
-    'glm-5-3': { displayName: 'GLM-5.3', input: 1.192962, output: 4.175365, cacheRead: 0.29824, cacheWrite: 1.192962, history: [{ until: '2026-12-20', input: 1.189538, output: 4.163383, cacheRead: 0.297385, cacheWrite: 1.189538 }] },
-    'glm-5-3-flash': { displayName: 'GLM-5.3-Flash', input: 0.119296, output: 0.417537, cacheRead: 0.034298, cacheWrite: 0.119296 },
-    'glm-5-4': { displayName: 'GLM-5.4', input: 1.192962, output: 4.175365, cacheRead: 0.29824, cacheWrite: 1.192962 },
+    'deepseek-v4-1-flash': {"displayName": "DeepSeek V4.1 Flash", "input": 0.149216, "output": 0.596863, "cacheRead": 0.002984, "cacheWrite": 0.149216, "history": [{"until": "2026-12-20", "input": 0.148692, "output": 0.594769, "cacheRead": 0.002974, "cacheWrite": 0.148692}, {"until": "2026-12-21", "input": 0.14912, "output": 0.596481, "cacheRead": 0.002982, "cacheWrite": 0.14912}, {"until": "2026-12-28", "input": 0.149069, "output": 0.596276, "cacheRead": 0.002981, "cacheWrite": 0.149069}]},
+    'deepseek-v4-flash-vision-exp': {"displayName": "DeepSeek V4 Flash (Vision)", "input": 0.149216, "output": 0.596863, "cacheRead": 0.002984, "cacheWrite": 0.149216, "history": [{"until": "2026-12-20", "input": 0.148692, "output": 0.594769, "cacheRead": 0.002974, "cacheWrite": 0.148692}, {"until": "2026-12-21", "input": 0.14912, "output": 0.596481, "cacheRead": 0.002982, "cacheWrite": 0.14912}, {"until": "2026-12-28", "input": 0.149069, "output": 0.596276, "cacheRead": 0.002981, "cacheWrite": 0.149069}]},
+    'deepseek-v4-pro': {"displayName": "DeepSeek V4 Pro", "input": 0.671471, "output": 2.014414, "cacheRead": 0.022382, "cacheWrite": 0.671471, "history": [{"until": "2026-12-20", "input": 0.669115, "output": 2.007345, "cacheRead": 0.022304, "cacheWrite": 0.669115}, {"until": "2026-12-21", "input": 0.671041, "output": 2.013123, "cacheRead": 0.022368, "cacheWrite": 0.671041}, {"until": "2026-12-28", "input": 0.670811, "output": 2.012432, "cacheRead": 0.02236, "cacheWrite": 0.670811}]},
+    'glm-5-3': {"displayName": "GLM-5.3", "input": 1.193727, "output": 4.178044, "cacheRead": 0.298432, "cacheWrite": 1.193727, "history": [{"until": "2026-12-20", "input": 1.189538, "output": 4.163383, "cacheRead": 0.297385, "cacheWrite": 1.189538}, {"until": "2026-12-21", "input": 1.192962, "output": 4.175365, "cacheRead": 0.29824, "cacheWrite": 1.192962}, {"until": "2026-12-28", "input": 1.192553, "output": 4.173934, "cacheRead": 0.298138, "cacheWrite": 1.192553}]},
+    'glm-5-3-flash': {"displayName": "GLM-5.3-Flash", "input": 0.119373, "output": 0.417804, "cacheRead": 0.03432, "cacheWrite": 0.119373, "history": [{"until": "2026-12-21", "input": 0.119296, "output": 0.417537, "cacheRead": 0.034298, "cacheWrite": 0.119296}, {"until": "2026-12-28", "input": 0.119255, "output": 0.417393, "cacheRead": 0.034286, "cacheWrite": 0.119255}]},
+    'glm-5-4': {"displayName": "GLM-5.4", "input": 1.193727, "output": 4.178044, "cacheRead": 0.298432, "cacheWrite": 1.193727, "history": [{"until": "2026-12-21", "input": 1.192962, "output": 4.175365, "cacheRead": 0.29824, "cacheWrite": 1.192962}, {"until": "2026-12-28", "input": 1.192553, "output": 4.173934, "cacheRead": 0.298138, "cacheWrite": 1.192553}]},
     'claude-fable-5': { displayName: 'Claude Fable 5', input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
     'claude-mythos-5-1': { displayName: 'Claude Mythos 5.1', input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
     'claude-mythos-5': { displayName: 'Claude Mythos 5', input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },

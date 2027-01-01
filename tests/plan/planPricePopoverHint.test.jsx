@@ -24,9 +24,9 @@ const renderPricePopover = (currency = 'CNY') => render(
   />
 )
 
-it('人民币弹层提示使用当前价格表的汇率 6.706', () => {
+it('人民币弹层提示使用当前价格表的汇率 6.7017', () => {
   renderPricePopover('CNY')
-  expect(screen.getByText('按人民币填；算比例时按 1 美元 = 6.706 元折算')).toBeVisible()
+  expect(screen.getByText('按人民币填；算比例时按 1 美元 = 6.7017 元折算')).toBeVisible()
 })
 
 it('汇率更新后提示跟着当前生效价格表走，最多保留 4 位小数并去掉末尾 0', () => {

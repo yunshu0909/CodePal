@@ -5,7 +5,7 @@
 .uc-page .uc-card {position:relative;min-width:0;padding:14px 16px;border-radius:12px;background:var(--card)}
 .uc-page .uc-card-hd {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .uc-page .uc-card-title {display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:14px;font-weight:700;letter-spacing:-.01em;line-height:18px}
-.uc-page .uc-daydate {font-size:12px;font-weight:400;color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uc-page .uc-daydate {font-size:12px;font-weight:400;color:var(--fg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .uc-page.page-shell--native .btn.btn.uc-text-btn {height:24px;min-height:0;padding:0 4px;font-size:12px;flex:none;white-space:nowrap}
 .uc-page.page-shell--native .btn.btn.uc-nav {width:24px;min-width:24px;height:24px;padding:0;font-size:14px;line-height:16px}
 
@@ -50,7 +50,7 @@
 .uc-page .uc-bar--future {pointer-events:none;cursor:default}
 .uc-page .uc-bar--future::before {content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:1px;background:var(--track)}
 .uc-page .uc-bar:focus-visible {outline:2px solid var(--blue);outline-offset:1px}
-.uc-page .uc-axis {display:grid;gap:3px;margin-top:10px;font-family:var(--num);font-size:10.5px;line-height:12px;color:var(--fg-3)}
+.uc-page .uc-axis {display:grid;gap:3px;margin-top:10px;font-family:var(--num);font-size:10.5px;line-height:12px;color:var(--fg-2)}
 .uc-page .uc-axis span {text-align:center;white-space:nowrap}
 .uc-page .uc-monthnav {display:inline-flex;align-items:center;gap:4px;flex:none;font-family:var(--num);font-size:12px;font-weight:600;white-space:nowrap}
 .uc-page .uc-month-label {white-space:nowrap}
@@ -73,7 +73,7 @@
 
 /* 补价格弹层 */
 .uc-page .uc-price-pop {position:absolute;left:0;top:32px;z-index:30;width:300px;max-width:calc(100vw - 220px);padding:10px 12px 12px;text-align:left;white-space:normal;font-weight:400;cursor:default}
-.uc-page .uc-price-pop::before {content:"";position:absolute;top:-5px;left:calc(var(--uc-arrow-left, 273px) - 5px);width:10px;height:10px;background:#fff;transform:rotate(45deg);box-shadow:-.5px -.5px 0 rgba(0,0,0,.14)}
+.uc-page .uc-price-pop::before {content:"";position:absolute;top:-5px;left:calc(var(--uc-arrow-left, 273px) - 5px);width:10px;height:10px;background:var(--surface);transform:rotate(45deg);box-shadow:-.5px -.5px 0 var(--edge);}
 .uc-page .uc-pop-title {font-size:12.5px;font-weight:600;line-height:16px}
 .uc-page .uc-price-model {margin-top:8px}
 .uc-page .uc-price-model-name {font-size:12px;font-weight:600;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

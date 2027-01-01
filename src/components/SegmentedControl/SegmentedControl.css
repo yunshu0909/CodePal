@@ -11,7 +11,7 @@
   height: 24px;
   padding: 2px;
   border-radius: 8px;
-  background: rgba(0, 0, 0, .06);
+  background: var(--hair);
   font-family: var(--font-np);
 }
 
@@ -37,9 +37,9 @@
 }
 
 .segmented__item.is-selected {
-  background: #fff;
+  background: var(--surface);
   font-weight: 500;
-  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 1px rgba(0, 0, 0, .06);
+  box-shadow: 0 0 0 .5px var(--edge), 0 1px 1px rgba(0, 0, 0, .06);
 }
 
 .segmented__item:focus {
