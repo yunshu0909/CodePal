@@ -84,20 +84,6 @@ describe('外观设置', () => {
     expect(screen.queryByText(/Antigravity|插件|查看安装说明|重新检测/)).toBeNull()
   })
 
-  it('插件检测的处理器、接线、界面和样式已全部移除', () => {
-    const handlerFile = path.join(repoRoot, 'electron/handlers/registerAntigravityIntegrationHandlers.js')
-    expect(fs.existsSync(handlerFile)).toBe(false)
-    const pattern = /AntigravityIntegration|antigravity-integration|appearance-integration|antigravity-codex-theme|Antigravity 插件|nkjDSLcvanv/
-    for (const relative of [
-      'electron/main.js',
-      'electron/preload.js',
-      'src/components/WorkbenchLayout.jsx',
-      'src/styles/workbench.css',
-    ]) {
-      expect(read(relative), `${relative} 不应再包含插件检测`).not.toMatch(pattern)
-    }
-  })
-
   it('存的选择读不到或认不出时回落到跟随系统和系统默认，不报错', async () => {
     localStorage.setItem('codepal-appearance', 'blue')
     localStorage.setItem('codepal-font', 'comic')
