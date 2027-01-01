@@ -51,9 +51,6 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
   const [dialog, setDialog] = useState(null)
   const [appearance, setAppearance] = useState(() => storedChoice(APPEARANCE_KEY, APPEARANCES, 'system'))
   const [font, setFont] = useState(() => storedChoice(FONT_KEY, Object.keys(FONTS), 'system'))
-  const [integration, setIntegration] = useState(null)
-  const [integrationChecked, setIntegrationChecked] = useState(false)
-  const [integrationRefresh, setIntegrationRefresh] = useState(0)
 
   useEffect(() => {
     const query = window.matchMedia?.('(prefers-color-scheme: dark)')
@@ -69,19 +66,6 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
     if (FONTS[font]) document.documentElement.style.setProperty('--font-np', FONTS[font])
     else document.documentElement.style.removeProperty('--font-np')
   }, [font])
-
-  useEffect(() => {
-    if (dialog !== 'appearance') return undefined
-    let active = true
-    if (!window.electronAPI?.getAntigravityIntegrationStatus) {
-      setIntegrationChecked(true)
-      return undefined
-    }
-    window.electronAPI.getAntigravityIntegrationStatus()
-      .then((status) => { if (active) { setIntegration(status); setIntegrationChecked(true) } })
-      .catch(() => { if (active) { setIntegration(null); setIntegrationChecked(true) } })
-    return () => { active = false }
-  }, [dialog, integrationRefresh])
 
   const changeAppearance = (value) => {
     setAppearance(value)
@@ -200,12 +184,6 @@ function WorkbenchLayout({ children, activeModule, onModuleChange, appUpdate, on
             <option value="classic">经典衬线</option>
             <option value="mono">等宽字体</option>
           </select>
-          <div className="appearance-integration">
-            <b>Antigravity 插件</b>
-            <p>{!integrationChecked ? '正在检测本机插件…' : integration?.installed ? '检测到本机插件文件；请在 Antigravity 内确认插件正在运行。' : integration ? '未检测到插件文件。安装与启用需要在 Antigravity 中完成。' : '无法检测插件，请在桌面版中重试。'}</p>
-            <button type="button" onClick={() => window.electronAPI?.openExternalLink?.('https://github.com/nkjDSLcvanv/antigravity-codex-theme')}>查看安装说明 ↗</button>
-            <button type="button" onClick={() => { setIntegrationChecked(false); setIntegrationRefresh((value) => value + 1) }}>重新检测</button>
-          </div>
         </div>
       </Modal>
       <AboutDialog
