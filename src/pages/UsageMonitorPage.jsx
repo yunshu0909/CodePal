@@ -55,6 +55,8 @@ export default function UsageMonitorPage({ isActive = true }) {
   const selectedInMonth = selected && selected.slice(0, 7) === month ? selected : null
   const activeDate = selectedInMonth || (isCurrentMonth ? today : null)
   const cardDate = activeDate || (isCurrentMonth ? today : `${month}-01`)
+  // 整月还在算，但这一天已经有了：先显示这一天
+  const cardDay = (lookupDays || days)[cardDate]
   const showMonthEmpty = !loading && !error && !isCurrentMonth && !activeDate
   const showEmpty =
     !loading && !error && !data?.earliestDate && !Object.values(days).some((day) => day?.status === 'ready')
@@ -87,10 +89,11 @@ export default function UsageMonitorPage({ isActive = true }) {
               <TodayCard
                 dateKey={cardDate}
                 today={today}
-                day={(lookupDays || days)[cardDate]}
+                day={cardDay}
                 days={lookupDays || days}
                 data={data}
-                loading={loading}
+                loading={loading && !cardDay}
+                counting={loading}
                 minRows={summary.maxRows}
                 onToday={goToday}
                 onRetry={() => retry(activeDate || cardDate)}
@@ -103,12 +106,13 @@ export default function UsageMonitorPage({ isActive = true }) {
               days={days}
               data={data}
               loading={loading}
+              progress={calendar.progress}
               selected={selected}
               summary={summary}
               onSelect={selectDay}
               onMonthChange={setMonth}
             />
-            {!loading && <MonthMix summary={summary} />}
+            {!loading && <MonthMix summary={summary} month={month} today={today} />}
           </div>
         )}
       </div>

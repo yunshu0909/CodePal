@@ -51,14 +51,27 @@ it('P-01 buildPlanView selects current cycle by default, 至少 on partial missi
   const view = buildPlanView({ plan, cycles, selectedIndex: -1, today: '2026-12-20', currency: 'USD' })
   expect(view.multiplierText).toBe('2.3×')
   expect(view.heroPrefix).toBe('至少 ')
-  expect(view.breaker).toEqual({ tone: 'green', text: '第 2 天就回本' })
-  expect(view.feeText).toBe('折合约 $225 / 订阅费 $100')
+  expect(view.breaker).toEqual({ tone: 'green', text: '扣费后第 2 天回本' })
+  expect(view.feeText).toBe('按官方价约值 $225 / 订阅费 $100')
   expect(view.tag).toEqual({ text: '缺价', tone: 'orange' })
   const past = buildPlanView({ plan, cycles, selectedIndex: 0, today: '2026-12-20', currency: 'USD' })
   expect(past.isCurrent).toBe(false)
   expect(past.rangeText).toBe('11.06–12.06')
   expect(past.breaker).toEqual({ tone: 'orange', text: '那期没回本' })
   expect(past.tag).toEqual({ text: '缺价', tone: 'orange' })
+})
+it('动-02.3 没回本写清是第几天：头 7 天写「才」，满 7 天以后不写；回本写扣费后第几天', () => {
+  const at = (today, extra = {}) => buildPlanView({
+    plan: { price: 30, billingDay: 20, cycles: [{ id: 'b', start: '2026-12-20', end: '2027-01-20', price: 30 }], stopped: false },
+    cycles: [{ id: 'b', start: '2026-12-20', end: '2027-01-20', price: 30, valueUSD: 12, multiplier: 0.4, breakevenDay: null, missingModels: [], failedSources: [], ...extra }],
+    today,
+  }).breaker
+  expect(at('2026-12-20')).toEqual({ tone: 'orange', text: '才第 1 天，还差 $18 回本' })
+  expect(at('2026-12-22')).toEqual({ tone: 'orange', text: '才第 3 天，还差 $18 回本' })
+  expect(at('2026-12-26').text).toBe('才第 7 天，还差 $18 回本')
+  expect(at('2026-12-27').text).toBe('第 8 天，还差 $18 回本')
+  expect(at('2027-01-19').text).toBe('第 31 天，还差 $18 回本')
+  expect(at('2026-12-24', { valueUSD: 45, multiplier: 1.5, breakevenDay: 4 })).toEqual({ tone: 'green', text: '扣费后第 4 天回本' })
 })
 it('P-04/05 full missing and failedSources produce the right view state', () => {
   const plan = { price: 100, billingDay: 6, cycles: [{ id: 'b', start: '2026-12-06', end: '2027-01-06', price: 100 }], stopped: false }
@@ -97,5 +110,5 @@ it('审核2-2 人民币无汇率时倍数/回本为—，订阅费仍按原币�
   })
   expect(view.multiplierText).toBe('—')
   expect(view.breaker).toBeNull()
-  expect(view.feeText).toBe('折合约 $225 / 订阅费 ¥100')
+  expect(view.feeText).toBe('按官方价约值 $225 / 订阅费 ¥100')
 })

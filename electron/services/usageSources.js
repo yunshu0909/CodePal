@@ -25,9 +25,15 @@ const EXTRA_SOURCE_IDS = ['agy', 'zcode', 'kimi', 'minimax', 'crewdeck-dsh', 'cr
 /** @param {{homeDir?: string, env?: object, platform?: string}} [options] @returns {Record<string, {status: Function, scan: Function, earliest: Function}>} */
 function createExtraSourceAdapters({ homeDir = os.homedir(), env, platform } = {}) {
   const deps = { homeDir, env: effectiveEnv({ homeDir, env }), platform }
+  const scanDeps = (options) => ({
+    ...deps,
+    strictScan: options.strictScan === true,
+    ...(options.windowContext ? { windowContext: options.windowContext } : {}),
+    ...(options.onUnfinished ? { onUnfinished: options.onUnfinished } : {}),
+  })
   const make = (status, scan, earliest) => ({
     status: () => status(deps),
-    scan: (start, end, options = {}) => scan(start, end, { ...deps, strictScan: options.strictScan === true }),
+    scan: (start, end, options = {}) => scan(start, end, scanDeps(options)),
     earliest: () => earliest({ ...deps, strictScan: true }),
   })
   return {
@@ -35,23 +41,8 @@ function createExtraSourceAdapters({ homeDir = os.homedir(), env, platform } = {
     zcode: make(zcodeStatus, scanZcodeLogs, findEarliestZcodeDate),
     kimi: make(kimiStatus, scanKimiLogs, findEarliestKimiDate),
     minimax: make(minimaxStatus, scanMinimaxLogs, findEarliestMinimaxDate),
-    'crewdeck-dsh': {
-      status: () => crewdeckDshStatus(deps),
-      scan: (start, end, options = {}) => scanCrewdeckDshLogs(start, end, {
-        ...deps,
-        strictScan: options.strictScan === true,
-      }),
-      earliest: () => findEarliestCrewdeckDshDate({ ...deps, strictScan: true }),
-    },
-    'crewdeck-claude': {
-      status: () => crewdeckClaudeStatus(deps),
-      scan: (start, end, options = {}) => scanCrewdeckClaudeLogs(start, end, {
-        ...deps,
-        strictScan: options.strictScan === true,
-        ...(options.windowContext ? { windowContext: options.windowContext } : {}),
-      }),
-      earliest: () => findEarliestCrewdeckClaudeDate({ ...deps, strictScan: true }),
-    },
+    'crewdeck-dsh': make(crewdeckDshStatus, scanCrewdeckDshLogs, findEarliestCrewdeckDshDate),
+    'crewdeck-claude': make(crewdeckClaudeStatus, scanCrewdeckClaudeLogs, findEarliestCrewdeckClaudeDate),
   }
 }
 

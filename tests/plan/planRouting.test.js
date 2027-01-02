@@ -215,9 +215,18 @@ describe('新套餐的最早用量日（Astra 1-3）', () => {
     }
     const earliest = createPlanEarliest({ statistics, catalog: { list: () => ({ plans }) }, nowFn: () => new Date('2026-12-19T04:00:00Z') })
     expect(await earliest('p-google001')).toBe('2026-10-10')
-    expect(statistics.getRangeRecords).toHaveBeenCalledWith('2026-10-01', '2026-12-20')
+    expect(statistics.getRangeRecords).toHaveBeenCalledWith('2026-10-01', '2026-12-20', { wait: false })
     expect(await earliest('claude')).toBe('2026-08-06')
     expect(await earliest('p-missing01')).toBeNull()
+  })
+  it('历史还没算完：回「还不知道」，不拿算了一半的当最早日', async () => {
+    const plans = [plan('p-google001', 'google')]
+    const statistics = {
+      getEarliestDate: async () => '2026-10-01',
+      getRangeRecords: async () => ({ pending: true, records: [rec('agy', 'gemini-helium', { timestamp: '2026-12-10T01:00:00.000Z', provider: 'google' })] }),
+    }
+    const earliest = createPlanEarliest({ statistics, catalog: { list: () => ({ plans }) }, nowFn: () => new Date('2026-12-19T04:00:00Z') })
+    expect(await earliest('p-google001')).toBeUndefined()
   })
 })
 

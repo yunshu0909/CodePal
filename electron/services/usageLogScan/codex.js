@@ -10,7 +10,8 @@
 const path = require('path')
 const { codexSessionsDir } = require('../../platform/toolPaths')
 const os = require('os')
-const { scanLogFilesInRange } = require('../../logScanner')
+const { scanLogFilesInRange, readCandidateLines } = require('../../logScanner')
+const { writtenUntil } = require('../../usageFileWriting')
 const { pathExists, toBeijingDateKey, toSafeInt } = require('./common')
 
 const CODEX_SESSION_ID_REGEX = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
@@ -115,6 +116,59 @@ function pickCodexMaxSnapshot(current, incoming) {
   return current
 }
 
+/** 一份文件的全部时段 */
+const EVER = [new Date(-8.64e15), new Date(8.64e15)]
+
+/**
+ * 有窗口上下文时：每窗口列一次目录、每份文件只读一遍，再按天取。和每天从头扫逐条相同。
+ *
+ * 累计数是按会话往下减的：一个会话只有一份文件时，算一遍全部时段就能按天取；
+ * 拆成几份的要接着上一份算（还取决于这一天选中了哪几份），照旧整组一起算。
+ *
+ * @param {object} windowContext - 窗口上下文
+ * @param {string} basePath - 日志根目录
+ * @param {Date} start - 开始（含）
+ * @param {Date} end - 结束（不含）
+ * @param {object} options - 扫描选项
+ * @returns {Promise<Array<object>>}
+ */
+async function codexRecordsForDay(windowContext, basePath, start, end, options) {
+  const { collectCodexUsageByFile, codexSessionIdOf } = await import('../codexUsageRecords.mjs')
+  const { selected } = await windowContext.candidatesForDay(basePath, start, options)
+  const records = windowContext.fileRecords('codex')
+  const sessions = new Map()
+  for (const file of selected) {
+    const id = codexSessionIdOf(file.path)
+    if (sessions.has(id)) sessions.get(id).push(file)
+    else sessions.set(id, [file])
+  }
+  const byFile = new Map()
+  for (const group of sessions.values()) {
+    if (group.length === 1) {
+      const [file] = group
+      try {
+        const rows = await records.between(file, start.getTime(), end.getTime(), async () => {
+          const lines = await readCandidateLines(file, options)
+          return collectCodexUsageByFile([{ path: file.path, lines }], ...EVER)[0].map((record) => ({ at: record.timestamp.getTime(), record }))
+        }, options)
+        byFile.set(file, rows.map((row) => row.record))
+      } catch (error) {
+        if (options.strictScan) throw error
+      }
+      continue
+    }
+    const files = []
+    for (const file of group) {
+      const lines = await windowContext.linesOf(file, options)
+      if (lines !== null) files.push({ file, path: file.path, lines })
+      const until = options.onUnfinished ? writtenUntil(file) : null
+      if (typeof until === 'number' && until < end.getTime()) options.onUnfinished()
+    }
+    collectCodexUsageByFile(files, start, end).forEach((found, index) => byFile.set(files[index].file, found))
+  }
+  return selected.flatMap((file) => byFile.get(file) || [])
+}
+
 /**
  * 扫描完整 Codex 日志，按用量事件所属模型和日期计量。
  * @param {Date} start - 窗口开始（含）
@@ -128,26 +182,9 @@ async function scanCodexLogs(start, end, deps = {}) {
   const codexBasePath = codexSessionsDir({ homeDir: deps.homeDir || os.homedir(), env: deps.env })
   if (!(await pathExistsFn(codexBasePath))) return []
   // 模型上下文和窗口前基线可能在文件开头，不能只读最后 10000 行。
-  const codexOptions = { codexUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}) }
-  const result = deps.windowContext
-    ? await deps.windowContext.scanForDay(codexBasePath, start, codexOptions)
-    : await scanLogFilesInRangeFn(codexBasePath, start, end, codexOptions)
-
-  // 逐行 JSON.parse 的结果按文件缓存（跨天复用）。Codex 的收集本身是有状态的顺序算法
-  // （跨文件累计高水位），不能按文件分解，因此只省解析、不省重放。
-  const memo = deps.windowContext?.memo
-  if (memo) {
-    for (const file of result.files || []) {
-      const cacheKey = `codex:${file.path}|${file.mtime}`
-      if (!memo.has(cacheKey)) {
-        memo.set(cacheKey, (file.lines || []).map((line) => {
-          try { return JSON.parse(line) } catch { return null }
-        }))
-      }
-      file.events = memo.get(cacheKey)
-    }
-  }
-
+  const codexOptions = { codexUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}), ...(deps.onUnfinished ? { onUnfinished: deps.onUnfinished } : {}) }
+  if (deps.windowContext) return codexRecordsForDay(deps.windowContext, codexBasePath, start, end, codexOptions)
+  const result = await scanLogFilesInRangeFn(codexBasePath, start, end, codexOptions)
   const { collectCodexUsageRecords } = await import('../codexUsageRecords.mjs')
   return collectCodexUsageRecords(result.files, start, end)
 }

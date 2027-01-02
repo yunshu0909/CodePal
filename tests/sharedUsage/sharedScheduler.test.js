@@ -24,3 +24,13 @@ it('S04 startup with a two-minute-old snapshot waits only the remaining three mi
   const s=createUsageStatisticsScheduler({statistics:{tick,bootstrap:async()=>({lastRunAt:'2026-09-17T04:00:00.000Z'})}});await s.start()
   await vi.advanceTimersByTimeAsync(179999);expect(tick).not.toHaveBeenCalled();await vi.advanceTimersByTimeAsync(1);expect(tick).toHaveBeenCalledTimes(1);s.stop()
 })
+
+it('启动那几步做完才在后台补历史：不等它；补不成记一次告警，五分钟一次的刷新照走',async()=>{
+  vi.useFakeTimers();const order=[],onError=vi.fn(),tick=vi.fn(async()=>{})
+  let fail;const filling=new Promise((_,reject)=>{fail=reject})
+  const statistics={tick,bootstrap:async()=>{order.push('启动')},fillHistory:()=>{order.push('补历史');return filling}}
+  const s=createUsageStatisticsScheduler({statistics,getCycles:async()=>[],onError});await s.start()
+  expect(order).toEqual(['启动','补历史'])
+  fail(new Error('读不了'));await vi.advanceTimersByTimeAsync(0);expect(onError).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(300000);expect(tick).toHaveBeenCalledTimes(1);s.stop()
+})

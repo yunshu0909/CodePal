@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.2-blue?style=flat-square" alt="version"></a>
+  <a href="https://github.com/yunshu0909/CodePal/releases/latest"><img src="https://img.shields.io/badge/version-v3.0.3-blue?style=flat-square" alt="version"></a>
   <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1d1d1f?style=flat-square&logo=apple" alt="macOS Apple Silicon"></a>
   <a href="https://github.com/yunshu0909/CodePal/releases"><img src="https://img.shields.io/badge/Windows-x64-0a66e8?style=flat-square&logo=windows" alt="Windows x64"></a>
   <img src="https://img.shields.io/badge/%E7%BA%AF%E6%9C%AC%E6%9C%BA%E8%AF%BB%E5%8F%96-%E4%B8%8D%E4%B8%8A%E4%BC%A0-30a14e?style=flat-square" alt="纯本机读取">
@@ -49,7 +49,7 @@
 
 <sub>本页所有截图均使用虚构演示数据生成，不含任何个人记录、账号信息、真实路径或密钥。</sub>
 
-- **打开一两秒看完今天**：顶部大数直接给今日 Token，副行并列「按 API 价折合约多少 · 昨天 · 近 7 天日均」，下面按工具分条。
+- **打开一两秒看完今天**：顶部大数直接给今日 Token，副行并列「按官方价约值多少 · 昨天 · 近 7 天日均」，下面按工具分条。
 - **回看整月起伏**：一个月 31 根按工具叠色的每日柱子，点任意一天就把顶部换成那天，随时「回到今天」。
 - **看清大头在哪**：底部「本月构成」一键在**按工具**和**按模型**之间切换，Token 与折合参考价并排对齐。
 - **读不出、缺价格都不糊弄**：某个工具的记录没权限或读取出错时，写明原因、**不算成 0**，可单独重试；遇到价格表里没有的模型，会直接提示「补价格」，填入官方价后立刻重算。
@@ -116,7 +116,7 @@
 
 算账工具最重要的不是花哨，是别算糊涂、也别碰不该碰的东西：
 
-1. **「折合约 $X」不是真实账单，也不是「省了多少钱」**
+1. **「按官方价约值 $X」不是真实账单，也不是「省了多少钱」**
    它只是把本机记录的 Token 数按对应 API 价折算出来的参考价值；缺价模型不计入折合，界面会明确标出。
 2. **「值回几倍」的算法透明**
    `值回几倍 = 这期归到这份订阅的用量按 API 价折合 ÷ 这期订阅费`。按每份订阅、每一账期单独算，不跨订阅混算。
@@ -170,7 +170,7 @@ npm run dist:win    # Windows (x64) NSIS 安装包
 
 <details>
 <summary><b>它能告诉我 Claude / Codex 还剩多少额度、会不会被限流吗？</b></summary>
-<p>不能。CodePal 定位就是本机 Token 和订阅统计工具，只算已经用掉多少 Token、折合约多少 API 价、每份订阅值回几倍。</p>
+<p>不能。CodePal 定位就是本机 Token 和订阅统计工具，只算已经用掉多少 Token、按官方价约值多少钱、每份订阅值回几倍。</p>
 </details>
 
 <details>
@@ -201,7 +201,7 @@ CodePal/
 
 ## 版本与贡献
 
-当前版本：**v3.0.2**（2026-12-20）——完整历史见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases)。
+当前版本：**v3.0.3**（2027-01-02）——完整历史见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/yunshu0909/CodePal/releases)。
 
 CodePal 是作者自用驱动的项目，遵循「用 → 痛 → 解决 → 沉淀」。欢迎提交 Issue 反馈痛点；如需贡献代码，建议先开 Issue 沟通。
 

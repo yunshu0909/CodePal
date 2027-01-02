@@ -216,8 +216,8 @@ it('P-01 日常：名字、标签、本期倍数、回本副行、往期细柱�
   const claude = cardOf('Claude Max')
   expect(within(claude).getByText('还剩 17 天')).toHaveClass('np-tag--gray')
   expect(claude.querySelector('.plan-hero').textContent).toBe('14.7×')
-  expect(within(claude).getByText('第 2 天就回本')).toHaveClass('plan-ok')
-  expect(within(claude).getByText('折合约 $1,843 / 订阅费 $125')).toBeVisible()
+  expect(within(claude).getByText('扣费后第 2 天回本')).toHaveClass('plan-ok')
+  expect(within(claude).getByText('按官方价约值 $1,843 / 订阅费 $125')).toBeVisible()
   expect(within(claude).getByRole('button', { name: '改价格' })).toBeVisible()
 
   const bars = within(claude).getAllByTestId('plan-past-bar')
@@ -235,14 +235,28 @@ it('P-01 日常：名字、标签、本期倍数、回本副行、往期细柱�
   expect(claude.querySelector('.plan-hero').textContent).toBe('3.3×')
   expect(within(claude).getByText('08.06–09.06')).toBeVisible()
   expect(within(claude).getByRole('button', { name: '回到本期' })).toBeVisible()
-  expect(within(claude).getByText('第 4 天回本')).toBeVisible()
-  expect(within(claude).getByText('折合约 $412 / 订阅费 $125')).toBeVisible()
+  expect(within(claude).getByText('扣费后第 4 天回本')).toBeVisible()
+  expect(within(claude).getByText('按官方价约值 $412 / 订阅费 $125')).toBeVisible()
   expect(within(claude).getAllByTestId('plan-past-bar')[0]).toHaveClass('on')
   expect(within(claude).getAllByTestId('plan-past-bar')[2]).not.toHaveClass('on')
 
   fireEvent.click(within(claude).getByRole('button', { name: '回到本期' }))
   expect(claude.querySelector('.plan-hero').textContent).toBe('14.7×')
   expect(within(claude).queryByRole('button', { name: '回到本期' })).toBeNull()
+})
+
+it('动-02.2 动-02.4 倍数旁边一直写着这期从哪天到哪天，点往期换成那期的日期', async () => {
+  makeApi()
+  await visit()
+  const claude = cardOf('Claude Max')
+  const when = () => claude.querySelector('.plan-hero-row .plan-when')
+  expect(when()).toHaveTextContent('12.06–01.06')
+  expect(when()).toBeVisible()
+  expect(within(claude).queryByRole('button', { name: '回到本期' })).toBeNull()
+  fireEvent.click(within(claude).getAllByTestId('plan-past-bar')[0])
+  expect(when()).toHaveTextContent('08.06–09.06')
+  fireEvent.click(within(claude).getByRole('button', { name: '回到本期' }))
+  expect(when()).toHaveTextContent('12.06–01.06')
 })
 
 it('P-01 估算的往期柱下标「X月·估」，选中不跨页保留', async () => {
@@ -277,10 +291,10 @@ it('P-01 人民币套餐按这期汇率折成美元算倍数与订阅费', async
   await visit()
   const card = cardOf('智谱 GLM Coding Plan')
   expect(within(card).getByText('94.2×')).toBeVisible()
-  expect(within(card).getByText('折合约 $1,400 / 订阅费 $14.86')).toBeVisible()
+  expect(within(card).getByText('按官方价约值 $1,400 / 订阅费 $14.86')).toBeVisible()
 })
 
-it('P-02 这期还没回本：副行橙字「还差 $X 回本」，往期没回本的柱橙色', async () => {
+it('P-02 这期还没回本：副行橙字写第几天、还差多少回本，往期没回本的柱橙色', async () => {
   makeApi({
     histories: {
       claude: [
@@ -292,7 +306,7 @@ it('P-02 这期还没回本：副行橙字「还差 $X 回本」，往期没回�
   })
   await visit()
   const claude = cardOf('Claude Max')
-  const shortfall = within(claude).getByText('还差 $75 回本')
+  const shortfall = within(claude).getByText('第 15 天，还差 $75 回本')
   expect(shortfall).toHaveClass('plan-warn')
   const bars = within(claude).getAllByTestId('plan-past-bar')
   expect(bars[0]).toHaveClass('under')
@@ -322,7 +336,7 @@ it('P-03 刚装好没填价：显示还没填订阅费、本月用量/折合提�
   const card = cardOf('Claude Code 订阅')
   expect(within(card).getByText('没填订阅费')).toBeVisible()
   expect(within(card).getByText('还没填订阅费')).toBeVisible()
-  expect(await within(card).findByText(/填了以后显示这一期值回几倍。本月已用 1M，折合约 \$4；填了扣费日再按本期算/)).toBeVisible()
+  expect(await within(card).findByText(/填了以后显示这一期值回几倍。本月 12\.01 起已用 1M，按官方价约值 \$4；填了扣费日再按本期算/)).toBeVisible()
   expect(within(card).getByRole('button', { name: '填订阅费' })).toBeVisible()
 })
 
@@ -351,7 +365,7 @@ it('P-03 Codex 卡预填档位、价格、扣费日，按扣费日算本期已�
   })
   await visit()
   const card = cardOf('ChatGPT Pro')
-  expect(await within(card).findByText(/本期 12\.13 起已用 2M，折合约 \$4/)).toBeVisible()
+  expect(await within(card).findByText(/本期 12\.13 起已用 2M，按官方价约值 \$4/)).toBeVisible()
   openPrice(card)
   const pop = screen.getByTestId('plan-price-popover')
   expect(within(pop).getByLabelText('订阅费')).toHaveValue('20')
@@ -534,7 +548,7 @@ it('P-08 没算进订阅的用量：逐行显示原因（分不清橙字）和�
   expect(screen.getByText('本月')).toBeVisible()
   const agyRow = screen.getAllByTestId('plan-unassigned-row').find((row) => within(row).queryByText('Antigravity · Google'))
   expect(within(agyRow).getByText('本机没有对应的订阅')).toBeVisible()
-  expect(within(agyRow).getByText(/约 \$428/)).toBeVisible()
+  expect(within(agyRow).getByText(/约值 \$428/)).toBeVisible()
   expect(within(agyRow).getByText(/3M/)).toBeVisible()
   const dshRow = screen.getAllByTestId('plan-unassigned-row').find((row) => within(row).queryByText('DeepSeek Harness · DeepSeek'))
   expect(within(dshRow).getByText('记录里分不清走 DeepSeek Harness 官方还是千帆（旧记录没写供应商）')).toHaveClass('warn')
@@ -795,7 +809,7 @@ it('返工3 顶部添加订阅默认选有没算进订阅用量且还没加过�
 })
 
 
-it('审核2-1 选中的期统计中：主角统计中、副行提示稍后更新，柱顶写…，不显示横杠和折合约横杠', async () => {
+it('审核2-1 选中的期统计中：主角统计中、副行提示稍后更新，柱顶写…，不显示横杠和约值横杠', async () => {
   const history = [
     makeCycle('2026-11-13', '2026-12-13', { price: 100, valueUSD: 953, multiplier: 9.5, breakevenDay: 1 }),
     makeCycle('2026-12-13', '2027-01-13', { id: '2026-12-13:2027-01-13:0', price: 100, current: true, pending: true, valueUSD: null, multiplier: null, breakevenDay: null }),
@@ -810,7 +824,7 @@ it('审核2-1 选中的期统计中：主角统计中、副行提示稍后更新
   expect(card.querySelector('.plan-hero').textContent).toBe('统计中')
   expect(card.querySelector('.plan-hero').textContent).not.toContain('×')
   expect(within(card).getByText('这期还在统计，稍后自动更新')).toBeVisible()
-  expect(within(card).queryByText(/折合约 —/)).toBeNull()
+  expect(within(card).queryByText(/按官方价约值 —/)).toBeNull()
   const bars = within(card).getAllByTestId('plan-past-bar')
   expect(bars).toHaveLength(2)
   expect(bars[1].querySelector('.plan-pv').textContent).toBe('…')
@@ -827,7 +841,7 @@ it('审核2-2 人民币卡没有汇率：倍数、还差、回本都是—，订
   await visit()
   const card = cardOf('智谱 GLM Coding Plan')
   expect(card.querySelector('.plan-hero').textContent).toBe('—')
-  expect(within(card).getByText('折合约 $225 / 订阅费 ¥100')).toBeVisible()
+  expect(within(card).getByText('按官方价约值 $225 / 订阅费 ¥100')).toBeVisible()
   expect(within(card).queryByText(/第 2 天/)).toBeNull()
   expect(within(card).queryByText(/还差/)).toBeNull()
 })
@@ -963,7 +977,7 @@ it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据
   render(<PlanManagementPage />)
   expect(await screen.findByText('还没填订阅费')).toBeVisible()
   const card = cardOf('Claude Code 订阅')
-  expect(within(card).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+  expect(within(card).queryByText(/已用 0|约值 \$0/)).toBeNull()
   expect(card.querySelector('.plan-hero-hint .np-sk')).not.toBeNull()
   await waitFor(() => expect(pendingCalls.length).toBeGreaterThanOrEqual(2))
   expect(pendingCalls.map((call) => call.params.month).sort()).toEqual([prevMonth, currentMonth].sort())
@@ -972,7 +986,7 @@ it('审核2-6 没填订阅费且扣费日在上月：跨月合并用量，数据
       call.resolve({ success: true, data: { days: { [call.params.month === prevMonth ? prevDay : currDay]: makeDay() } } })
     }
   })
-  expect(await within(card).findByText(/本期 11\.25 起已用 2M，折合约 \$8/)).toBeVisible()
+  expect(await within(card).findByText(/本期 11\.25 起已用 2M，按官方价约值 \$8/)).toBeVisible()
   vi.useRealTimers()
 })
 
@@ -1173,7 +1187,7 @@ it('3.0.2 返工 1-7：一张付费卡一直统计中，没填订阅费卡照常
   render(<PlanManagementPage />)
   await screen.findByText('我的订阅')
   const codex = cardOf('ChatGPT Pro')
-  expect(await within(codex).findByText(/本月已用 1M，折合约 \$2/)).toBeVisible()
+  expect(await within(codex).findByText(/本月 12\.01 起已用 1M，按官方价约值 \$2/)).toBeVisible()
   expect(within(codex).getByText('还没填订阅费')).toBeVisible()
   expect(codex.querySelector('.plan-month-sk')).toBeNull()
   await waitFor(() => expect(setup.api.aggregateUsageCalendar).toHaveBeenCalled())
@@ -1221,17 +1235,17 @@ it('3.0.2 返工2 1-5②：上月读失败不拖累只需本月的卡，Codex �
   render(<PlanManagementPage />)
   await screen.findByText('我的订阅')
   const codex = cardOf('ChatGPT Pro')
-  expect(await within(codex).findByText(/本月已用 1M/)).toBeVisible()
+  expect(await within(codex).findByText(/本月 12\.01 起已用 1M/)).toBeVisible()
   const claude = cardOf('Claude Max')
   await waitFor(() => expect(within(claude).getByText('读不出')).toHaveClass('np-tag--red'))
   expect(within(claude).getByRole('button', { name: '重试' })).toBeVisible()
-  expect(within(claude).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+  expect(within(claude).queryByText(/已用 0|约值 \$0/)).toBeNull()
   expect(within(codex).queryByText('读不出')).toBeNull()
   await act(async () => {
     version = 2
     setup.api.emitStats({ revision: 2 })
   })
-  expect(await within(codex).findByText(/本月已用 2M/)).toBeVisible()
+  expect(await within(codex).findByText(/本月 12\.01 起已用 2M/)).toBeVisible()
   expect(within(claude).getByText('读不出')).toBeVisible()
   vi.useRealTimers()
 })
@@ -1266,6 +1280,6 @@ it('3.0.2 返工2 1-5①：日历 ready 但相关来源失败了，Codex 卡显�
   expect(await within(card).findByText('读不出')).toHaveClass('np-tag--red')
   expect(within(card).getByText(/Codex 的记录读不出/)).toBeVisible()
   expect(within(card).getByRole('button', { name: '重试' })).toBeVisible()
-  expect(within(card).queryByText(/已用 0|折合约 \$0/)).toBeNull()
+  expect(within(card).queryByText(/已用 0|约值 \$0/)).toBeNull()
   vi.useRealTimers()
 })

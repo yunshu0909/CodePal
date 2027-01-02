@@ -38,8 +38,8 @@ function normalizeCatalog(data, old) {
   return { ...old, ...source, plans, templates }
 }
 
-/** @param {{catalog: object, revision: number, statsRevision: number, priceRevision: number, onChanged: Function, onPriceSaved: Function}} props @returns {JSX.Element} */
-function PlanCards({ catalog, revision, statsRevision, priceRevision, onChanged, onPriceSaved }) {
+/** @param {{catalog: object, revision: number, statsRevision: number, historyRevision: number, priceRevision: number, onChanged: Function, onPriceSaved: Function}} props @returns {JSX.Element} */
+function PlanCards({ catalog, revision, statsRevision, historyRevision, priceRevision, onChanged, onPriceSaved }) {
   const { cards } = usePlanData(notifyToast, catalog.plans)
   const monthStart = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7) + '-01'
   // 只看没填订阅费的卡自己的账本 / 预填扣费日；本期起点早于本月 1 号时才需要上月明细
@@ -63,7 +63,7 @@ function PlanCards({ catalog, revision, statsRevision, priceRevision, onChanged,
             templateId={plan?.templateId || card.planId}
             catalogPlan={plan?.routes ? plan : null}
             revision={revision}
-            statsRevision={statsRevision}
+            statsRevision={historyRevision}
             priceRevision={priceRevision}
             monthUsage={monthUsage}
             onPriceSaved={onPriceSaved}
@@ -81,6 +81,8 @@ export default function PlanManagementPage() {
   const [catalog, setCatalog] = useState(() => (window.electronAPI?.listPlanCatalog ? null : FALLBACK))
   const [revision, setRevision] = useState(0)
   const [statsRevision, setStatsRevision] = useState(0)
+  // 往期那排：统计变化要重取，后台每补好一段也要
+  const [historyRevision, setHistoryRevision] = useState(0)
   const [priceRevision, setPriceRevision] = useState(0)
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
@@ -103,7 +105,10 @@ export default function PlanManagementPage() {
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null
     if (typeof api?.onUsageStatisticsChanged !== 'function') return undefined
-    const remove = api.onUsageStatisticsChanged(() => setStatsRevision((v) => v + 1))
+    const remove = api.onUsageStatisticsChanged((event) => {
+      setHistoryRevision((v) => v + 1)
+      if (event?.kind !== 'history') setStatsRevision((v) => v + 1)
+    })
     return () => {
       if (typeof remove === 'function') remove()
     }
@@ -342,6 +347,7 @@ export default function PlanManagementPage() {
               catalog={catalog}
               revision={revision}
               statsRevision={statsRevision}
+              historyRevision={historyRevision}
               priceRevision={priceRevision}
               onChanged={changed}
               onPriceSaved={handlePriceSaved}

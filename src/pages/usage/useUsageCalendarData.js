@@ -2,6 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getBeijingDayKey, shiftMonth } from './calendarUtils'
 
+/** 今天和前几天里有没有用量；一条都没有时先不显示 0（可能是刚装上），等最终结果 */
+const hasUsage = (days) => Object.values(days || {}).some((day) => day?.status === 'failed' || day?.total > 0)
+
 /** @param {boolean} isActive @returns {object} */
 export default function useUsageCalendarData(isActive = true) {
   const [today, setToday] = useState(() => getBeijingDayKey())
@@ -11,6 +14,8 @@ export default function useUsageCalendarData(isActive = true) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState({ processedDays: 0, totalDays: 0 })
+  // 第一次算这个月时，跟着进度先到的今天和前 7 天
+  const [recentDays, setRecentDays] = useState({})
   const [, setNeighborVersion] = useState(0)
   const requestId = useRef(null)
   const neighborRequests = useRef({})
@@ -43,6 +48,7 @@ export default function useUsageCalendarData(isActive = true) {
       if (!cache.current[requestMonth]) setLoading(true)
       setError('')
       setProgress({ processedDays: 0, totalDays: 0 })
+      setRecentDays({})
       const apply = (result) => {
         if (!mounted.current || requestId.current !== taskId) return
         const merged = retryDate
@@ -106,10 +112,14 @@ export default function useUsageCalendarData(isActive = true) {
     mounted.current = true
     const unsubscribe = window.electronAPI.onUsageCalendarProgress?.((event) => {
       if (!mounted.current || event.taskId !== requestId.current) return
-      // 进度事件只更新进度；完整数据由请求返回的最终快照统一给出，不能把进行中的半成品当完整结果显示
+      // 整月由请求返回的最终快照统一给出，不能把进行中的半成品当完整结果显示；
+      // 进度里只有今天和前 7 天是逐天算准的，可以先显示
       setProgress({ processedDays: event.processedDays, totalDays: event.totalDays })
+      setRecentDays(hasUsage(event.recent?.days) ? event.recent.days : {})
     })
-    const remove = window.electronAPI.onUsageStatisticsChanged?.(() => {
+    const remove = window.electronAPI.onUsageStatisticsChanged?.((event) => {
+      // 后台又补好一段往期：这个月没变
+      if (event?.kind === 'history') return
       dirty.current = true
       setToday(getBeijingDayKey())
       const selectedMonth = selectedRef.current?.slice(0, 7)
@@ -161,7 +171,7 @@ export default function useUsageCalendarData(isActive = true) {
   const currentData = data?.month === month ? data : null
   const previousMonth = shiftMonth(month, -1)
   const previousDays = cache.current[previousMonth]?.days || {}
-  const days = { ...previousDays, ...(currentData?.days || {}) }
+  const days = { ...previousDays, ...(loading ? recentDays : {}), ...(currentData?.days || {}) }
 
   return {
     today,

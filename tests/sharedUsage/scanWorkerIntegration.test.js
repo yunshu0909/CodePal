@@ -427,7 +427,7 @@ describe('sharedUsageStatistics 注入子进程式执行器', () => {
     expect(entries.get('2026-09-16').sources.codex.status).toBe('ready')
     expect(entries.get('2026-09-17')).toBeUndefined()
   })
-  it('子进程崩溃记 failed（USAGE_SCAN_WORKER_UNAVAILABLE）并自动重启继续扫', async () => {
+  it('子进程扫到一半没了：马上换个新的重算那天，存下的是完整的，后面接着扫', async () => {
     const homeDir = createHome({ claude: true, codex: false, agy: false, background: false })
     const crashed = makeFakeChild()
     crashed.postMessage.mockImplementation(() => crashed.emit('exit', 1))
@@ -450,11 +450,10 @@ describe('sharedUsageStatistics 注入子进程式执行器', () => {
 
     await service.ensureRange('2026-09-16', '2026-09-19')
 
-    expect(entries.get('2026-09-16').sources.claude).toMatchObject({
-      status: 'failed',
-      reason: 'USAGE_SCAN_WORKER_UNAVAILABLE',
-      records: [],
-    })
+    const clean = createService({ homeDir, entries: new Map() })
+    await clean.service.ensureRange('2026-09-16', '2026-09-19')
+    expect(entries.get('2026-09-16').sources.claude).toEqual((await clean.entries.get('2026-09-16')).sources.claude)
+    expect(entries.get('2026-09-16').sources.claude.records.length).toBeGreaterThan(0)
     expect(entries.get('2026-09-17').sources.claude.status).toBe('ready')
     expect(entries.get('2026-09-18').sources.claude.records.length).toBeGreaterThan(0)
     expect(forkFn.mock.calls.length).toBeGreaterThanOrEqual(2)

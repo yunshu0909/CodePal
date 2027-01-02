@@ -196,7 +196,8 @@ it('P1 返工：慢 tick 期间已缓存日期的三个接口只读上一份快�
   expect(calendarAfter.total).toBe(35)
   expect(calendarAfter.generatedAt).toBe('2026-09-17T04:05:00.000Z')
   expect(calendarAfter.revision).toBe(beforeCalendar.revision + 1)
-  expect(rangeAfter.records.filter((r) => r.source === 'codex').map((r) => r.input)).toEqual([5, 10, 20])
+  // 取区间每天按 来源 + 供应商 + 模型 合成一行：09-16 是 5，09-17 是 10 + 20
+  expect(rangeAfter.records.filter((r) => r.source === 'codex').map((r) => r.input)).toEqual([5, 30])
   expect(rangeAfter.cutoff).toBe('2026-09-17T04:05:00.000Z')
   expect(planAfter.records.map((r) => r.input)).toEqual([5, 10, 20])
   expect(planAfter.cutoff).toBe('2026-09-17T04:05:00.000Z')
@@ -366,7 +367,7 @@ it('P1 返工 Astra 1-2：刷新写完日缓存但还没结束时，三个接口
   expect(calendar.total).toBe(30)
   expect(calendar.generatedAt).toBe('2026-09-17T04:05:00.000Z')
   expect(calendar.revision).toBe(oldRevision + 1)
-  expect(range.records.map((record) => record.input)).toEqual([10, 20])
+  expect(range.records.map((record) => record.input)).toEqual([30])
   expect(range.cutoff).toBe('2026-09-17T04:05:00.000Z')
   expect(range.revision).toBe(oldRevision + 1)
   expect(plan.records.map((record) => record.input)).toEqual([10, 20])
@@ -504,7 +505,8 @@ it('P1 返工2 1-2①：日文件已新、metadata 仍旧时重启预热，三�
   gate.release()
   await tick
 
-  const h2 = harness({ now: '2026-09-17T04:06:00Z', entries: crashed })
+  // 只存过 09-17 这一天，最早日也就是它（重开后会去找最早日，不再拿「算过的第一天」当最早日）
+  const h2 = harness({ now: '2026-09-17T04:06:00Z', entries: crashed, earliestFn: async () => '2026-09-17' })
   h2.setScan(async (id, start, end) => {
     if (id !== 'codex') return []
     const first = rec('gpt-6-astra', 10, '2026-09-17T03:00:00Z')

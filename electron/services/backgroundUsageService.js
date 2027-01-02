@@ -65,6 +65,7 @@ function createBackgroundUsageService({ homeDir = os.homedir(), env: givenEnv } 
         windowContext: options.windowContext || createLogScanWindowContext(start),
         strictScan: true,
         pathExistsFn: async () => true,
+        onUnfinished: options.onUnfinished,
       }
       const records = await scanClaudeLogs(start, end, { ...deps, claudeProjectsDir: background })
       if (!primary || !records.some(record => record.messageId)) return records

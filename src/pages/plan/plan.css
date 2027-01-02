@@ -30,7 +30,7 @@
 .plan-page .plan-hero.plan-dead { color: var(--fg-2); }
 .plan-page .plan-when { font-family: var(--num); font-size: 12px; font-weight: 500; color: var(--fg-2); white-space: nowrap; }
 .plan-page .plan-back { flex: none; font-size: 12px !important; }
-.plan-page .plan-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-page .plan-sub { overflow-wrap: anywhere; }
 .plan-page .plan-ok { color: var(--green); font-weight: 600; }
 .plan-page .plan-warn { color: var(--orange-fg); font-weight: 600; }
 .plan-page .plan-hero-na { margin-top: 10px; }

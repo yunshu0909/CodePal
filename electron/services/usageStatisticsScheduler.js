@@ -36,6 +36,8 @@ function createUsageStatisticsScheduler({
         const state = await statistics.bootstrap(await getCycles())
         const elapsed = state?.lastRunAt ? Math.max(0, nowFn().getTime() - Date.parse(state.lastRunAt)) : 0
         schedule(Math.max(1, 300000 - elapsed))
+        // 今天、最近几天和每张卡这一期都有了：更早的放到后台补，不等它
+        void statistics.fillHistory?.().catch(() => onError())
       } catch {
         onError()
         schedule()

@@ -121,8 +121,12 @@ describe('TC-102 不整份读文件（内存目标）', () => {
     const start = source.indexOf('async function readClaudeUsageLines')
     expect(start).toBeGreaterThan(-1)
     const body = source.slice(start, start + 2000)
-    expect(body).not.toMatch(/fs\.readFile\(|readFileSync\(/)
-    expect(body).toMatch(/createReadStream|readline/)
+    expect(body).not.toMatch(/readFile\(|readFileSync\(/)
+    // 真正读文件的是 usageLineReader：也只许一块一块读
+    expect(body).toMatch(/forEachLineWithKey\(/)
+    const reader = fs.readFileSync(path.join(import.meta.dirname, '..', 'electron', 'usageLineReader.js'), 'utf-8')
+    expect(reader).not.toMatch(/readFile\(|readFileSync\(/)
+    expect(reader).toMatch(/readSync\(handle, buffer/)
   })
 })
 

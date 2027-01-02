@@ -1,12 +1,12 @@
 /** 31-ish equal day columns with stacked tool bars, month navigation, legend and month totals. @module pages/usage/components/DailyBars */
 import Button from '../../../components/Button/Button'
-import { formatToken, getMonthDays, shiftMonth } from '../calendarUtils'
+import { formatToken, getMonthDays, shiftMonth, worthText } from '../calendarUtils'
 import { dateLabel, daySourceSegments, formatUsd, legendSources, sourceColor, sourceName } from '../usageView'
 
 const AXIS_LABELS = new Set([1, 5, 10, 15, 20, 25, 31])
 
-/** @param {object} props @returns {JSX.Element} */
-export default function DailyBars({ month, today, days, data, loading, selected, summary, onSelect, onMonthChange }) {
+/** @param {object} props progress：整月还在算时已经算了几天 @returns {JSX.Element} */
+export default function DailyBars({ month, today, days, data, loading, progress = null, selected, summary, onSelect, onMonthChange }) {
   const year = Number(month.slice(0, 4))
   const monthNumber = Number(month.slice(5))
   const dayCount = getMonthDays(month)
@@ -24,6 +24,7 @@ export default function DailyBars({ month, today, days, data, loading, selected,
   })
   const maxTotal = items.reduce((max, item) => (item.future ? max : Math.max(max, item.total)), 0)
   const legendIds = loading ? [] : legendSources(summary.usedSources)
+  const isCounting = loading && progress?.processedDays < progress?.totalDays
 
   return (
     <section className="uc-card np-card uc-daily" data-testid="daily-bars" aria-label="每天用量">
@@ -98,11 +99,15 @@ export default function DailyBars({ month, today, days, data, loading, selected,
             </span>
           ))}
         </div>
-        {loading ? (
+        {isCounting ? (
+          <span className="uc-total" data-testid="month-progress">
+            正在统计 {monthNumber} 月：已算 <b>{progress.processedDays}</b> / {progress.totalDays} 天
+          </span>
+        ) : loading ? (
           <span className="uc-sk uc-total-sk np-sk np-sk--pulse" data-testid="month-total-skeleton" aria-hidden="true" />
         ) : (
           <span className="uc-total" data-testid="month-total">
-            本月 <b>{formatToken(summary.total)}</b> · 折合约 <b>{summary.total > 0 && !summary.hasCost ? '—' : formatUsd(summary.cost)}</b>
+            本月 <b>{formatToken(summary.total)}</b> · {worthText('')}<b>{summary.total > 0 && !summary.hasCost ? '—' : formatUsd(summary.cost)}</b>
           </span>
         )}
       </div>

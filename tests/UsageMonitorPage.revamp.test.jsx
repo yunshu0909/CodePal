@@ -92,7 +92,7 @@ describe('用量监测页改版', () => {
     expect(card).toHaveTextContent('今天')
     expect(card).toHaveTextContent('12月20日 周日 · 截至 14:48')
     expect(screen.getByTestId('today-total')).toHaveTextContent('522M')
-    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $2,036 · 昨天 70M · 近 7 天日均 40M')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $2,036 · 昨天 70M · 近 7 天日均 40M')
 
     const rows = Array.from(screen.getByTestId('today-rows').querySelectorAll('.uc-today-row'))
     expect(rows.map((row) => row.querySelector('.uc-mrow-name').textContent)).toEqual(['Claude Code', 'Antigravity', 'Codex'])
@@ -101,10 +101,23 @@ describe('用量监测页改版', () => {
     expect(rows[1].getAttribute('style')).toContain('var(--m4)')
     expect(rows[2].getAttribute('style')).toContain('var(--tool-codex)')
 
-    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 802M · 折合约 $3,156')
+    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 802M · 按官方价约值 $3,156')
     expect(screen.getByTestId('month-legend')).toHaveTextContent('Claude Code')
     expect(screen.getByTestId('month-legend')).toHaveTextContent('Codex')
     expect(screen.getByTestId('month-legend')).toHaveTextContent('Antigravity')
+  })
+
+  it('动-03.2 本月构成写明从哪天算起，金额写「约值」；翻到上个月写整月的起止', async () => {
+    const data = { ...basicData(), earliestDate: '2026-10-01' }
+    const api = install(data)
+    render(<UsageMonitorPage isActive />)
+    await screen.findByText('522M')
+    expect(screen.getByTestId('month-mix')).toHaveTextContent('本月构成12.01 起')
+    const cost = screen.getByTestId('month-mix').querySelector('.uc-mrow-cost')
+    expect(cost.textContent).toMatch(/^约值 \$/)
+    api.aggregateUsageCalendar.mockImplementation(async () => ({ success: true, data: { ...data, month: '2026-11', days: { '2026-11-15': data.days['2026-12-15'] } } }))
+    fireEvent.click(screen.getByRole('button', { name: '上个月' }))
+    await waitFor(() => expect(screen.getByTestId('month-mix')).toHaveTextContent('11.01–11.30'))
   })
 
   it('U-02 今天还没用：主角 0，副行写今天还没有用量', async () => {
@@ -117,7 +130,7 @@ describe('用量监测页改版', () => {
     expect(screen.getByTestId('today-total')).toHaveTextContent('0')
     expect(screen.getByTestId('today-sub')).toHaveTextContent('今天还没有用量 · 昨天 70M · 近 7 天日均 40M')
     expect(screen.getByTestId('today-rows').querySelectorAll('.uc-today-row')).toHaveLength(0)
-    expect(screen.getByTestId('today-card')).not.toHaveTextContent('折合约')
+    expect(screen.getByTestId('today-card')).not.toHaveTextContent('约值')
   })
 
   it('U-03 加载中：主角、副行、条形行、本月合计原位骨架', () => {
@@ -162,7 +175,7 @@ describe('用量监测页改版', () => {
     render(<UsageMonitorPage isActive />)
     const warn = await screen.findByTestId('today-missing')
     expect(warn).toHaveTextContent('demo-noprice-one、demo-noprice-two 没有 API 价，折合里没算')
-    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $240')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $240')
 
     fireEvent.click(screen.getByRole('button', { name: '补价格' }))
     expect(screen.getByRole('dialog', { name: '补价格' })).toBeInTheDocument()
@@ -189,7 +202,7 @@ describe('用量监测页改版', () => {
     await screen.findByText('价格已保存')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '补价格' })).not.toBeInTheDocument())
     await waitFor(() => expect(screen.queryByTestId('today-missing')).not.toBeInTheDocument())
-    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $273')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $273')
   })
 
   it('U-04 补价格失败：弹层内红字、填的数保留、不保存成功', async () => {
@@ -324,7 +337,7 @@ describe('用量监测页改版', () => {
     expect(screen.getByTestId('today-card')).toHaveTextContent('12月15日')
     expect(screen.getByTestId('today-total')).toHaveTextContent('30M')
     expect(screen.getByRole('button', { name: '回到今天' })).toBeInTheDocument()
-    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $120 · 前一天 20M')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $120 · 前一天 20M')
     expect(api.aggregateUsageCalendar).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: '回到今天' }))
@@ -481,7 +494,7 @@ describe('用量监测页改版', () => {
     await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('10M'))
     fireEvent.click(screen.getByRole('button', { name: /^2026-12-01 / }))
     await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('50M'))
-    await waitFor(() => expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $200 · 前一天 100M'))
+    await waitFor(() => expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $200 · 前一天 100M'))
     expect(api.aggregateUsageCalendar.mock.calls.some(([params]) => params.month === '2026-11')).toBe(true)
   })
 
@@ -575,9 +588,9 @@ describe('用量监测页改版', () => {
     install(data)
     render(<UsageMonitorPage isActive />)
     await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('50M'))
-    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 —')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 —')
     expect(screen.getByTestId('today-sub')).not.toHaveTextContent('$0')
-    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 50M · 折合约 —')
+    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 50M · 按官方价约值 —')
     expect(screen.getByTestId('month-total')).not.toHaveTextContent('$0')
     const toolRows = Array.from(screen.getByTestId('month-mix').querySelectorAll('.uc-mrow--mix'))
     const codexRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Codex')
@@ -611,13 +624,13 @@ describe('用量监测页改版', () => {
     install(data)
     render(<UsageMonitorPage isActive />)
     await waitFor(() => expect(screen.getByTestId('today-total')).toHaveTextContent('100M'))
-    expect(screen.getByTestId('today-sub')).toHaveTextContent('折合约 $340')
-    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 100M · 折合约 $340')
+    expect(screen.getByTestId('today-sub')).toHaveTextContent('按官方价约值 $340')
+    expect(screen.getByTestId('month-total')).toHaveTextContent('本月 100M · 按官方价约值 $340')
     expect(screen.getByTestId('month-total')).not.toHaveTextContent('$0')
     const toolRows = Array.from(screen.getByTestId('month-mix').querySelectorAll('.uc-mrow--mix'))
     const claudeRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Claude Code')
     const codexRow = toolRows.find((row) => row.querySelector('.uc-mrow-name').textContent === 'Codex')
-    expect(claudeRow.querySelector('.uc-mrow-cost')).toHaveTextContent('约 $240')
+    expect(claudeRow.querySelector('.uc-mrow-cost')).toHaveTextContent('约值 $240')
     expect(codexRow).toHaveClass('uc-mrow--missing')
     expect(codexRow.querySelector('.uc-mrow-cost')).toHaveTextContent('缺价')
     expect(codexRow.querySelector('.uc-mrow-cost')).not.toHaveTextContent('$')

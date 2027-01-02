@@ -133,7 +133,7 @@ export default function UnassignedList({ data, error = false, plans, onAssign, o
               <span className="plan-unassigned-acts">
                 <span className="plan-amt" title={(row.models || []).map((m) => m.name).join('，')}>
                   {formatToken(row.tokens)}
-                  <span> · 约 {formatUsdAmount(row.total)}</span>
+                  <span> · 约值 {formatUsdAmount(row.total)}</span>
                 </span>
                 <span className="plan-assign-anchor">
                   <Button

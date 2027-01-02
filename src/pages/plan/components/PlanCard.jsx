@@ -97,6 +97,7 @@ export default function PlanCard({
   const view = buildPlanView({
     plan,
     cycles: cycles || [],
+    searching: history.searching,
     selectedIndex,
     today,
     metadata,
@@ -106,6 +107,8 @@ export default function PlanCard({
     formatToken,
   })
   const pending = Boolean(loading || (cycles === null && view.hasFee))
+  // 账本还没读到：填没填过还不知道，标签和按钮先空着位置，不能说成「没填订阅费」
+  const unread = loading && !view.hasFee
   const selected = view.selected
   const missingModels = selected?.missingModels || []
 
@@ -156,14 +159,16 @@ export default function PlanCard({
     </div>
   )
 
-  const backNav = !view.isCurrent ? (
+  const periodNav = (
     <>
-      <span className="plan-when">{view.rangeText}</span>
-      <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
-        回到本期
-      </Button>
+      {view.rangeText && <span className="plan-when">{view.rangeText}</span>}
+      {!view.isCurrent && (
+        <Button variant="ghost" size="sm" className="np-btn-text plan-back" onClick={() => setSelectedIndex(-1)}>
+          回到本期
+        </Button>
+      )}
     </>
-  ) : null
+  )
 
   return (
     <section
@@ -181,7 +186,7 @@ export default function PlanCard({
           </span>
           <span className="plan-name" title={name}>{name}</span>
         </b>
-        <span className="np-card-acts plan-card-acts">
+        <span className="np-card-acts plan-card-acts" style={unread ? { visibility: 'hidden' } : undefined}>
           {view.tag && (
             <span className={`np-tag np-tag--${view.tag.tone} plan-tag`} data-testid="plan-card-tag">
               {view.tag.text}
@@ -196,9 +201,7 @@ export default function PlanCard({
           <div className="plan-hero-row">
             <span className="np-sk np-sk--pulse plan-sk-hero" style={{ width: 120, height: 40 }} />
           </div>
-          <div className="np-sub plan-sub">
-            <span className="np-sk np-sk--pulse" style={{ width: 220 }} />
-          </div>
+          <div className="np-sub plan-sub">正在统计这期用量</div>
         </div>
       ) : (
         <>
@@ -207,7 +210,7 @@ export default function PlanCard({
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na">—</span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-errline plan-errline">
                   <span>{view.selectedFail ? view.failLines[0] : monthFailLine}</span>
@@ -221,7 +224,7 @@ export default function PlanCard({
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na plan-pending-hero">统计中</span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-sub plan-sub plan-pending-sub">这期还在统计，稍后自动更新</div>
               </>
@@ -240,7 +243,7 @@ export default function PlanCard({
               <>
                 <div className="plan-hero-row">
                   <span className="np-hero-num plan-hero na">—</span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-sub plan-sub plan-missing-sub">算不出这期的比例</div>
                 <div className="np-hero-hint plan-hero-hint">
@@ -254,7 +257,7 @@ export default function PlanCard({
                   <span className={`np-hero-num plan-hero${selected?.multiplier === null || selected?.multiplier === undefined ? ' na' : ''}${view.expired ? ' plan-dead' : ''}`}>
                     {`${view.heroPrefix}${view.multiplierText}`}
                   </span>
-                  {backNav}
+                  {periodNav}
                 </div>
                 <div className="np-sub plan-sub">
                   {view.expired ? (
@@ -310,6 +313,8 @@ export default function PlanCard({
               })}
             </div>
           )}
+
+          {view.pastPending && <div className="plan-note" data-testid="plan-past-pending">{view.pastPending}</div>}
 
           {view.expired && !view.selectedFail && !view.fullMissing && !view.pending && (
             <>

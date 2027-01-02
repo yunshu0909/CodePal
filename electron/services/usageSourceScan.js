@@ -9,10 +9,18 @@
  * @module electron/services/usageSourceScan
  */
 const os = require('node:os')
-const { scanClaudeLogs, scanCodexLogs, scanDshLogs } = require('./usageLogScanService')
+const path = require('node:path')
+const {
+  scanClaudeLogs,
+  scanCodexLogs,
+  scanDshLogs,
+  findEarliestClaudeDate,
+  findEarliestCodexDate,
+  findEarliestDshDate,
+} = require('./usageLogScanService')
 const { createBackgroundUsageService } = require('./backgroundUsageService')
 const { createExtraSourceAdapters } = require('./usageSources')
-const { effectiveEnv } = require('../platform/toolPaths')
+const { effectiveEnv, claudeProjectsDir, codexSessionsDir } = require('../platform/toolPaths')
 
 /** 扫描路径解析会读到的环境变量（其余如 API 密钥一律不跨进程传） */
 const SCAN_ENV_KEYS = [
@@ -51,7 +59,7 @@ function pickScanEnv(env) {
  * @param {object} [options.env] - 环境变量覆盖
  * @param {object} [options.background] - 已注入的后台扫描适配器（传 null 表示禁用）
  * @param {object} [options.extraSources] - 已注入的新来源适配器
- * @returns {{toolEnv: object, background: object|null, extraSources: object, scanSource: Function, primaryScan: Function}}
+ * @returns {{toolEnv: object, background: object|null, extraSources: object, scanSource: Function, primaryScan: Function, earliestOf: Function}}
  */
 function createUsageSourceScanner({ homeDir = os.homedir(), env, platform, background, extraSources } = {}) {
   const toolEnv = effectiveEnv({ homeDir, env })
@@ -99,12 +107,32 @@ function createUsageSourceScanner({ homeDir = os.homedir(), env, platform, backg
     return primaryScan(id, start, end, options)
   }
 
+  const primaryEarliest = {
+    claude: () => findEarliestClaudeDate(claudeProjectsDir({ homeDir, env: toolEnv })),
+    codex: () => findEarliestCodexDate(codexSessionsDir({ homeDir, env: toolEnv })),
+    dsh: () => findEarliestDshDate(path.join(homeDir, '.dsh', 'sessions')),
+  }
+
+  /**
+   * 一个来源最早有记录的那天。主来源读不了当没有；补充来源读不了照抛，调用方下次再找
+   * @param {string} id - 来源 id
+   * @returns {Promise<string|null>} YYYY-MM-DD；没有记录为 null
+   */
+  async function earliestOf(id) {
+    if (id === 'codepal') return backgroundAdapter ? backgroundAdapter.earliest() : null
+    if (extraAdapters && Object.prototype.hasOwnProperty.call(extraAdapters, id)) return extraAdapters[id].earliest()
+    const find = primaryEarliest[id]
+    if (typeof find !== 'function') throw Error('INVALID_SOURCE')
+    return find().catch(() => null)
+  }
+
   return {
     toolEnv,
     background: backgroundAdapter,
     extraSources: extraAdapters,
     primaryScan,
     scanSource,
+    earliestOf,
   }
 }
 

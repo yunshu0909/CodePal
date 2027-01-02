@@ -10,7 +10,7 @@
 const path = require('path')
 const { claudeProjectsDir } = require('../../platform/toolPaths')
 const os = require('os')
-const { scanLogFilesInRange } = require('../../logScanner')
+const { scanLogFilesInRange, readCandidateLines } = require('../../logScanner')
 const { extractProjectNameFromCwd, listJsonlFilesRecursive, normalizeModelName, pathExists, toBeijingDateKey, toSafeInt } = require('./common')
 
 /**
@@ -95,6 +95,48 @@ function pickLatestClaudeRecord(current, incoming) {
 }
 
 /**
+ * 一份文件里的全部用量，带行号（没有消息 id 时靠行号区分）
+ * @param {string} filePath - 日志文件
+ * @param {string[]} [lines] - 用量行
+ * @returns {Array<{at: number, record: object, index: number}>}
+ */
+function claudeRows(filePath, lines = []) {
+  const rows = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const record = parseClaudeLog(lines[index])
+    if (!record?.timestamp) continue
+    record.project = extractProjectNameFromCwd(record.cwdPath) || extractProjectNameFromClaudePath(filePath) || '未知项目'
+    rows.push({ at: record.timestamp.getTime(), record, index })
+  }
+  return rows
+}
+
+/**
+ * 这一天选中的文件各自落在 [start, end) 的用量
+ * @param {object} windowContext - 窗口上下文
+ * @param {string} basePath - 日志根目录
+ * @param {Date} start - 开始（含）
+ * @param {Date} end - 结束（不含）
+ * @param {object} options - 扫描选项
+ * @returns {Promise<Array<{path: string, rows: Array<object>}>>}
+ */
+async function claudeRowsForDay(windowContext, basePath, start, end, options) {
+  const { selected } = await windowContext.candidatesForDay(basePath, start, options)
+  const records = windowContext.fileRecords('claude')
+  const files = []
+  for (const file of selected) {
+    try {
+      const rows = await records.between(file, start.getTime(), end.getTime(), async () =>
+        claudeRows(file.path, await readCandidateLines(file, options)), options)
+      if (rows.length) files.push({ path: file.path, rows })
+    } catch (error) {
+      if (options.strictScan) throw error
+    }
+  }
+  return files
+}
+
+/**
  * 扫描 Claude 日志并提取窗口记录
  * @param {Date} start - 窗口开始（含）
  * @param {Date} end - 窗口结束（不含）
@@ -115,44 +157,22 @@ async function scanClaudeLogs(start, end, deps = {}) {
   }
 
   // 审计开关：置 true 时走"整份读文件"的旧路径，仅用于新旧实现对账（不是生产路径）
-  const scanOptions = deps.claudeLegacyWholeFileRead === true ? undefined : { claudeUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}) }
-  // 注入窗口上下文时走「每窗口枚举一次 + 每文件解析一次」；按天重建候选集，语义与逐日独立遍历逐条相同
-  const scanResult = deps.windowContext
-    ? await deps.windowContext.scanForDay(claudeBasePath, start, scanOptions || {})
-    : await scanLogFilesInRangeFn(claudeBasePath, start, end, scanOptions)
-  // 同一文件在同一次查询里只解析一次 JSON（跨天复用）；每天只做「窗口裁剪 + messageId 去重」。
-  // 解析结果按「文件顺序 + 行号」保存，因此 streamOrder 的推进顺序与逐日独立解析完全一致。
-  const memo = deps.windowContext?.memo
-  const parsedFiles = []
-
-  for (const file of scanResult.files || []) {
-    const cacheKey = `claude:${file.path}|${file.mtime}`
-    let parsed = memo?.get(cacheKey)
-
-    if (!parsed) {
-      parsed = []
-      const lines = file.lines || []
-      for (let index = 0; index < lines.length; index += 1) {
-        const record = parseClaudeLog(lines[index])
-        if (!record?.timestamp) continue
-        record.project = extractProjectNameFromCwd(record.cwdPath) || extractProjectNameFromClaudePath(file.path) || '未知项目'
-        parsed.push({ record, index })
-      }
-      memo?.set(cacheKey, parsed)
-    }
-
-    parsedFiles.push({ file, parsed })
-  }
+  const scanOptions = deps.claudeLegacyWholeFileRead === true ? undefined : { claudeUsageOnly: true, ...(deps.strictScan ? {strictScan:true} : {}), ...(deps.onUnfinished ? { onUnfinished: deps.onUnfinished } : {}) }
+  // 有窗口上下文时：每窗口列一次目录、每份文件只读一遍；没有就每次从头扫。两条路取到的逐条相同
+  const files = deps.windowContext
+    ? await claudeRowsForDay(deps.windowContext, claudeBasePath, start, end, scanOptions || {})
+    : ((await scanLogFilesInRangeFn(claudeBasePath, start, end, scanOptions)).files || [])
+      .map((file) => ({ path: file.path, rows: claudeRows(file.path, file.lines) }))
 
   const latestByMessage = new Map()
   let streamOrder = 0
 
-  for (const { file, parsed } of parsedFiles) {
-    for (const { record, index } of parsed) {
+  for (const { path: filePath, rows } of files) {
+    for (const { record, index } of rows) {
       if (record.timestamp >= start && record.timestamp < end) {
         streamOrder += 1
         // Claude 同一 message.id 可能写入中间态与最终态，按"最新快照"保留才能避免重复累计
-        const messageId = record.messageId || `${file.path || 'unknown-file'}:${index}`
+        const messageId = record.messageId || `${filePath || 'unknown-file'}:${index}`
         const incoming = { record, order: streamOrder }
         const current = latestByMessage.get(messageId)
         const picked = pickLatestClaudeRecord(current, incoming)

@@ -9,6 +9,7 @@
  */
 const path = require('path')
 const os = require('os')
+const scanFs = require('../../scanFs')
 const { pathExists, toBeijingDateKey } = require('./common')
 const { pathKey } = require('../../platform/toolPaths')
 
@@ -24,8 +25,11 @@ const DSH_LOG_NAME_REGEX = /^session(?:\.v\d+)?\.jsonl\.zstd$/i
  */
 const dshLogIndex = new Map()
 
-/** 索引条目上限，超过即整体重建，避免长期运行时无界增长 */
-const DSH_LOG_INDEX_MAX_ENTRIES = 5000
+/** 索引条目上限，超过即整体重建，避免长期运行时无界增长；定得比会话数小会一直重建，等于没有缓存 */
+const DSH_LOG_INDEX_MAX_ENTRIES = 50000
+
+/** 会话创建时间在第一帧里，先只读文件开头这么多；第一帧更长时再整份读 */
+const HEAD_BYTES = 256 * 1024
 
 /** zstdFrames 模块只加载一次 */
 let dshZstdModulePromise = null
@@ -72,6 +76,39 @@ function loadDshZstdModule() {
 }
 
 /**
+ * 文件开头一段；够装下第一帧时不用把整份压缩体读进来
+ * @param {string} filePath - 日志路径
+ * @returns {Buffer}
+ */
+function readHeadSync(filePath) {
+  const fsSync = require('fs')
+  const handle = fsSync.openSync(filePath, 'r')
+  try {
+    const head = Buffer.allocUnsafe(HEAD_BYTES)
+    return head.subarray(0, fsSync.readSync(handle, head, 0, HEAD_BYTES, 0))
+  } finally {
+    fsSync.closeSync(handle)
+  }
+}
+
+/**
+ * 第一帧里的会话头
+ * @param {string} filePath - 日志路径
+ * @param {number} sizeBytes - 文件大小
+ * @param {object} deps - 依赖注入（readFileFn 给了就整份读）
+ * @returns {object|null}
+ */
+function readDshHeader(filePath, sizeBytes, deps) {
+  const firstFrameFn = deps.decompressFirstFrameFn || requireZstdModuleSync().decompressFirstFrame
+  const headerIn = (buffer) => {
+    const line = String(firstFrameFn(buffer)).split('\n').find((text) => text.trim())
+    return line ? JSON.parse(line) : null
+  }
+  if (deps.readFileFn) return headerIn(deps.readFileFn(filePath))
+  return headerIn(readHeadSync(filePath)) || (sizeBytes > HEAD_BYTES ? headerIn(require('fs').readFileSync(filePath)) : null)
+}
+
+/**
  * 取会话日志的创建时刻（只解首帧 header），带缓存
  *
  * 用于判断"这个日志是否可能含窗口内事件"：createdAt 是事件时间的安全下界。
@@ -97,14 +134,8 @@ function readDshCreatedAt(filePath, sizeBytes, mtimeMs, deps = {}) {
   let createdAtMs = null
 
   try {
-    const readFileFn = deps.readFileFn || require('fs').readFileSync
-    const firstFrameFn = deps.decompressFirstFrameFn || requireZstdModuleSync().decompressFirstFrame
-    const headerLine = String(firstFrameFn(readFileFn(filePath))).split('\n').find((line) => line.trim())
-
-    if (headerLine) {
-      const createdAt = Number(JSON.parse(headerLine)?.createdAt)
-      if (Number.isFinite(createdAt)) createdAtMs = createdAt
-    }
+    const createdAt = Number(readDshHeader(filePath, sizeBytes, deps)?.createdAt)
+    if (Number.isFinite(createdAt)) createdAtMs = createdAt
   } catch {
     createdAtMs = null
   }
@@ -114,24 +145,19 @@ function readDshCreatedAt(filePath, sizeBytes, mtimeMs, deps = {}) {
 }
 
 /**
- * 递归列出可能与窗口重叠的 DSH 会话日志
+ * 递归列出一个根目录下的全部会话日志
  *
- * 重叠判据（两端都是安全边界，不会漏算）：
- * - 文件最后写入时间 < 窗口起点 → 不可能含窗口内事件
- * - 会话创建时间 ≥ 窗口结束 → 不可能含窗口内事件
+ * 读不了的目录 / 文件数：严格扫描（用量日历）时不能把缺了一块的结果当完整的一天存下来；
+ * 扫描途中被删掉的（ENOENT）不算，那是正常的会话清理。
  *
- * @param {string} basePath - ~/.dsh/sessions
- * @param {Date} startTime - 窗口起点
- * @param {Date} [endTime] - 窗口终点
- * @param {object} [deps] - 依赖注入
- * @returns {Promise<Array<{path: string, mtime: Date}>>}
+ * @param {string} basePath - 根目录
+ * @param {object} deps - 依赖注入
+ * @returns {Promise<{candidates: Array<{path: string, mtime: Date, sizeBytes: number}>, failed: number}>}
  */
-async function listDshSessionLogs(basePath, startTime, endTime, deps = {}) {
-  const fs = deps.fsPromises || require('fs/promises')
+async function walkDshSessionLogs(basePath, deps) {
+  const fs = deps.fsPromises || scanFs
   const maxDepth = typeof deps.maxDepth === 'number' ? deps.maxDepth : 6
   const candidates = []
-  // 读不了的目录 / 文件数：严格扫描（用量日历）时不能把缺了一块的结果当完整的一天存下来
-  // 扫描途中被删掉的（ENOENT）不算，那是正常的会话清理
   let failed = 0
 
   /**
@@ -162,7 +188,7 @@ async function listDshSessionLogs(basePath, startTime, endTime, deps = {}) {
 
       try {
         const stat = await fs.stat(fullPath)
-        candidates.push({ path: fullPath, mtime: stat.mtime, sizeBytes: stat.size })
+        candidates.push({ path: fullPath, mtime: stat.mtime, mtimeMs: stat.mtimeMs, sizeBytes: stat.size })
       } catch (error) {
         if (error?.code !== 'ENOENT') failed += 1
       }
@@ -170,6 +196,39 @@ async function listDshSessionLogs(basePath, startTime, endTime, deps = {}) {
   }
 
   await walk(basePath, 0)
+  return { candidates, failed }
+}
+
+/**
+ * 同一个窗口只列一次目录；列得不完整的不记，下一天再列
+ * @param {string} basePath - 根目录
+ * @param {object} deps - 依赖注入
+ * @returns {Promise<{candidates: Array<object>, failed: number}>}
+ */
+async function dshSessionLogsOf(basePath, deps) {
+  const memo = deps.windowContext?.memo
+  const key = `dsh:files:${basePath}`
+  if (memo?.has(key)) return memo.get(key)
+  const listed = await walkDshSessionLogs(basePath, deps)
+  if (listed.failed === 0) memo?.set(key, listed)
+  return listed
+}
+
+/**
+ * 列出可能与窗口重叠的 DSH 会话日志
+ *
+ * 重叠判据（两端都是安全边界，不会漏算）：
+ * - 文件最后写入时间 < 窗口起点 → 不可能含窗口内事件
+ * - 会话创建时间 ≥ 窗口结束 → 不可能含窗口内事件
+ *
+ * @param {string} basePath - ~/.dsh/sessions
+ * @param {Date} startTime - 窗口起点
+ * @param {Date} [endTime] - 窗口终点
+ * @param {object} [deps] - 依赖注入
+ * @returns {Promise<Array<{path: string, mtime: Date, mtimeMs: number, size: number, createdAtMs: number|null}>>}
+ */
+async function listDshSessionLogs(basePath, startTime, endTime, deps = {}) {
+  const { candidates, failed } = await dshSessionLogsOf(basePath, deps)
   if (deps.strictScan && failed > 0) throw new Error('DSH_LOG_ENUMERATION_FAILED')
 
   const startMs = startTime instanceof Date ? startTime.getTime() : Number.NEGATIVE_INFINITY
@@ -183,7 +242,7 @@ async function listDshSessionLogs(basePath, startTime, endTime, deps = {}) {
     const createdAtMs = readDshCreatedAt(candidate.path, candidate.sizeBytes, mtimeMs, deps)
     if (createdAtMs !== null && createdAtMs >= endMs) continue
 
-    found.push({ path: candidate.path, mtime: candidate.mtime })
+    found.push({ path: candidate.path, mtime: candidate.mtime, mtimeMs: candidate.mtimeMs, size: candidate.sizeBytes, createdAtMs })
   }
 
   return found
@@ -239,17 +298,38 @@ function* iterateDshLines(buffer, deps = {}) {
   if (pending.trim()) yield pending
 }
 
+/** 一份文件的全部时段 */
+const EVER = [new Date(-8.64e15), new Date(8.64e15)]
+
+/** 看末尾（同 usageFileWriting 的 jsonlEnd）：最后一帧只写了一半算没写完；时间在压缩里，只看得到读出来的那几条 */
+const zstdEnd = (filePath) => ({
+  cut: requireZstdModuleSync().splitZstdFrames(require('fs').readFileSync(filePath)).torn,
+  until: -Infinity,
+})
+
 /**
- * 扫描 DSH 会话日志并提取用量记录
- *
- * DSH 是第三个来源：任何异常都 fail-soft 返回空数组，绝不能拖垮既有 Claude/Codex 统计。
- * 单个文件损坏或残帧只跳过该文件，其余文件照常计入。
- *
- * @param {Date} start - 窗口开始（含）
- * @param {Date} end - 窗口结束（不含）
- * @param {object} [deps] - 依赖注入（测试用）
- * @returns {Promise<Array<object>>} 用量记录；失败时为空数组
+ * 一份会话日志在 [start, end) 的用量；有窗口上下文时整份只读一遍，之后按天取
+ * @param {object} item - listDshSessionLogs 给的文件
+ * @param {Date} start - 开始（含）
+ * @param {Date} end - 结束（不含）
+ * @param {Function} collectFn - 解析器
+ * @param {object} deps - 依赖注入
+ * @returns {Promise<{found: Array<object>, read: boolean}>} read 表示这次真的读了文件
  */
+async function recordsOfDshFile(item, start, end, collectFn, deps) {
+  let read = false
+  const collect = (from, to) => {
+    read = true
+    // 先读（立即暴露错误），再逐帧交给解析器消费
+    const lines = iterateDshLines(readDshBufferSync(item.path, deps), deps)
+    return Array.from(collectFn([{ path: item.path, lines }], from, to) || [])
+  }
+  if (!deps.windowContext || item.size === undefined) return { found: collect(start, end), read }
+  const rows = await deps.windowContext.fileRecords('dsh').between(item, start.getTime(), end.getTime(), () =>
+    collect(...EVER).map((record) => ({ at: record.timestamp.getTime(), record })), { onUnfinished: deps.onUnfinished, endOf: zstdEnd })
+  return { found: rows.map((row) => row.record), read }
+}
+
 /** 隔离进程执行器；由主进程启动时注入 */
 let dshIsolatedRunner = null
 
@@ -259,6 +339,11 @@ let dshIsolatedRunner = null
  */
 function setDshIsolatedRunner(runner) {
   dshIsolatedRunner = typeof runner === 'function' ? runner : null
+}
+
+/** 一次补数结束，通知子进程释放它的窗口（没走子进程时什么都不做） */
+function releaseDshWindow(windowKey) {
+  dshIsolatedRunner?.releaseWindow?.(windowKey)
 }
 
 /**
@@ -276,7 +361,9 @@ function setDshIsolatedRunner(runner) {
 async function scanDshLogs(start, end, deps = {}) {
   if (dshIsolatedRunner && deps.useDshIsolation !== false) {
     try {
-      return await (deps.strictScan ? dshIsolatedRunner(start, end, {strictScan:true}) : dshIsolatedRunner(start, end))
+      if (!deps.strictScan) return await dshIsolatedRunner(start, end)
+      const inWindow = deps.windowKey ? { windowKey: deps.windowKey, windowStart: deps.windowStart } : {}
+      return await dshIsolatedRunner(start, end, { strictScan: true, ...inWindow, onUnfinished: deps.onUnfinished })
     } catch (error) {
       if (deps.strictScan) throw error
       return []
@@ -350,14 +437,10 @@ async function scanDshLogsInProcess(start, end, deps = {}) {
     let failedFiles = 0
 
     for (const item of selected) {
+      let readFile = true
       try {
-        // 先读（立即暴露错误），再逐帧交给解析器消费
-        const buffer = readDshBufferSync(item.path, deps)
-        const lines = iterateDshLines(buffer, deps)
-        const fileRecords = []
-        for (const record of collectFn([{ path: item.path, lines }], start, end) || []) {
-          fileRecords.push(record)
-        }
+        const { found: fileRecords, read } = await recordsOfDshFile(item, start, end, collectFn, deps)
+        readFile = read
         const folder = path.basename(path.dirname(String(item.path || '')))
         const pathSessionId = /^session-/i.test(folder) ? folder.slice('session-'.length) : null
         const sessionId = fileRecords.find((record) => typeof record?.sessionId === 'string' && record.sessionId.trim())?.sessionId
@@ -376,9 +459,9 @@ async function scanDshLogsInProcess(start, end, deps = {}) {
         failedFiles += 1
       }
 
-      // 文件之间让出事件循环：逐帧流式已把单文件峰值压到帧级，
+      // 读过文件就让出一次事件循环：逐帧流式已把单文件峰值压到帧级，
       // 但一个窗口要连续解压几十个文件；让出后 GC 有机会回收，避免原生解压在高水位下崩溃。
-      await new Promise((resolve) => setImmediate(resolve))
+      if (readFile) await new Promise((resolve) => setImmediate(resolve))
     }
     for (const sessionId of sessionOrder) {
       for (const record of recordsBySession.get(sessionId) || []) records.push(record)
@@ -432,6 +515,10 @@ async function findEarliestDshDate(dshBasePath, deps = {}) {
   let earliest = null
 
   for (const item of listed) {
+    if (Number.isFinite(item.createdAtMs)) {
+      if (earliest === null || item.createdAtMs < earliest) earliest = item.createdAtMs
+      continue
+    }
     try {
       const raw = await readFileFn(item.path)
       const headerLine = String(decompressFirstFrameFn(raw)).split('\n').find((line) => line.trim())
@@ -454,6 +541,7 @@ module.exports = {
   listDshSessionLogs,
   iterateDshLines,
   setDshIsolatedRunner,
+  releaseDshWindow,
   scanDshLogs,
   scanDshLogsInProcess,
   findEarliestDshDate,

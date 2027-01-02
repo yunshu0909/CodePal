@@ -81,7 +81,7 @@ export function selectHighestGenerationFiles(files) {
  * @param {Array<{path: string, lines: string[]}>} files - 已解压的日志行
  * @param {Date} start - 窗口开始（含）
  * @param {Date} end - 窗口结束（不含）
- * @returns {Array<{timestamp: Date, model: string, project: string, input: number, output: number, cacheRead: number, cacheCreate: number, sessionId: string|null}>} 用量记录
+ * @returns {Array<{timestamp: Date, model: string, project: string, input: number, output: number, cacheRead: number, cacheCreate: number, sessionId: string|null, messageId?: string}>} 用量记录
  */
 export function collectDshUsageRecords(files, start, end) {
   const records = []
@@ -163,7 +163,7 @@ export function collectDshUsageRecords(files, start, end) {
       samples.set(key, { ...buckets, total, time, model, provider: contextProvider })
     }
 
-    for (const sample of samples.values()) {
+    for (const [key, sample] of samples) {
       if (sample.total <= 0) continue
 
       const timestamp = new Date(sample.time)
@@ -179,6 +179,8 @@ export function collectDshUsageRecords(files, start, end) {
         cacheRead: sample.cacheRead,
         cacheCreate: sample.cacheCreate,
         sessionId,
+        // 同一步先写中间数、后写最终数，时间会变：靠它认得出是同一步
+        ...(sessionId ? { messageId: `dsh:${sessionId}:${key}` } : {}),
         ...(sample.provider ? { provider: sample.provider } : {}),
       })
     }

@@ -197,7 +197,11 @@ export default function usePlanData(notify, plans = DEFAULT_PLANS) {
   useEffect(() => {
     alive.current = true;
     IDS.forEach(id => void refresh(id));
-    const remove = window.electronAPI?.onUsageStatisticsChanged?.(() => IDS.forEach(id => void refresh(id, true)));
+    const remove = window.electronAPI?.onUsageStatisticsChanged?.(event => {
+      // 后台又补好一段往期：账本和本期都没变，只有往期那排要重取（usePlanHistory）
+      if (event?.kind === 'history') return;
+      IDS.forEach(id => void refresh(id, true));
+    });
     return () => {
       alive.current = false;
       IDS.forEach(id => {
